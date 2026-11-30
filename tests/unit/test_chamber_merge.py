@@ -88,7 +88,7 @@ def test_fields_land_on_the_atrium_and_read_not_computed_elsewhere():
     bar = _bar()
     la = _extract(["LA"])
     la.point_data["uac_alpha"] = np.linspace(0, 1, la.n_points)
-    la.cell_data["uac_half"] = np.ones(la.n_cells, dtype=np.int8)
+    la.cell_data["regionFlag"] = np.ones(la.n_cells, dtype=np.int8)
     la.cell_data["fiber"] = np.tile([0.0, 1.0, 0.0], (la.n_cells, 1))
     m = merge_into(bar, la)
     assert m.method == "ids"
@@ -100,7 +100,7 @@ def test_fields_land_on_the_atrium_and_read_not_computed_elsewhere():
     alpha = np.asarray(g.point_data["uac_alpha"])
     assert np.allclose(alpha[pid], la.point_data["uac_alpha"])
     assert np.isnan(np.delete(alpha, pid)).all()
-    half = np.asarray(g.cell_data["uac_half"])
+    half = np.asarray(g.cell_data["regionFlag"])
     assert (half[cid] == 1).all() and (half[out] == NOT_COMPUTED).all()
     fibre = np.asarray(g.cell_data["fiber"])
     assert np.allclose(fibre[cid], [0, 1, 0]) and np.allclose(fibre[out], [1, 0, 0])

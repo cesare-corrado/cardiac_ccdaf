@@ -52,9 +52,8 @@ What is written
 Node fields ``uac_alpha``, ``uac_beta`` (on the face between the halves,
 the posterior value, as the surface UAC store it) and ``uac_depth``. Cell
 fields ``uac_alpha_tet`` and ``uac_beta_tet`` (each tetrahedron's mean in
-its own half, exact on both sides of the cut), ``uac_half`` (0 posterior,
-1 anterior) and ``uac_folded`` (1 where the three coordinates turn the
-tetrahedron inside out).
+its own half, exact on both sides of the cut). The half of each
+tetrahedron and the folded ones are counted in the report, not written.
 
 Folded tetrahedra
 -----------------
@@ -85,8 +84,7 @@ from ccdaf.core.uac.flatten import POSTERIOR
 from ccdaf.core.volume_mesh import boundary_surface, is_volume, tetrahedra
 
 ALPHA, BETA, DEPTH = "uac_alpha", "uac_beta", "uac_depth"
-ALPHA_TET, BETA_TET, HALF = "uac_alpha_tet", "uac_beta_tet", "uac_half"
-FOLDED = "uac_folded"
+ALPHA_TET, BETA_TET = "uac_alpha_tet", "uac_beta_tet"
 #: Choices for the epicardium.
 FROM_ENDO, OWN = "endo", "own"
 
@@ -331,17 +329,13 @@ def write(grid, result: VolumeUac):
     grid.point_data[DEPTH] = result.depth
     grid.cell_data[ALPHA_TET] = result.alpha_tet
     grid.cell_data[BETA_TET] = result.beta_tet
-    grid.cell_data[HALF] = result.half
-    grid.cell_data[FOLDED] = (result.folded_mask.astype(np.int32)
-                              if result.folded_mask is not None
-                              else np.zeros(len(result.half), np.int32))
     return grid
 
 
 def written_names() -> Tuple[str, ...]:
-    return (ALPHA, BETA, DEPTH, ALPHA_TET, BETA_TET, HALF, FOLDED)
+    return (ALPHA, BETA, DEPTH, ALPHA_TET, BETA_TET)
 
 
-__all__ = ["ALPHA", "BETA", "DEPTH", "ALPHA_TET", "BETA_TET", "HALF", "FOLDED",
+__all__ = ["ALPHA", "BETA", "DEPTH", "ALPHA_TET", "BETA_TET",
            "FROM_ENDO", "OWN", "VolumeUacError", "VolumeUac", "availability",
            "compute", "write", "written_names"]

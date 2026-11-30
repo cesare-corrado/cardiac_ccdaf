@@ -202,8 +202,7 @@ nodes.
   which the ventricles have too): one array for the whole heart. The
   atrium's rows are replaced and the rest is unchanged.
 - **New field:** outside the atrium it reads "not computed": NaN for
-  decimal fields such as `uac_alpha`, and -32000 for integer fields such as
-  `uac_half`.
+  decimal fields such as `uac_alpha`, and -32000 for integer fields.
 - **Nodes shared with other tissue:** a value already there is kept. So
   after merging the left atrium and then the right, the nodes the two atria
   share keep the left atrium's α and β. The report says how many.
