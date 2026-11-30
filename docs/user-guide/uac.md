@@ -282,8 +282,6 @@ follows tetrahedron faces in steps rather than the cut itself.
 | `uac_alpha`, `uac_beta` | nodes | the coordinates; on the face between the halves, the posterior value |
 | `uac_depth` | nodes | 0 endocardium, 1 epicardium |
 | `uac_alpha_tet`, `uac_beta_tet` | tetrahedra | each tetrahedron's mean in its own half: exact on both sides of the cut |
-| `uac_half` | tetrahedra | 0 posterior, 1 anterior |
-| `uac_folded` | tetrahedra | 1 where the coordinates turn the tetrahedron inside out |
 
 ## Atrial fibres
 
