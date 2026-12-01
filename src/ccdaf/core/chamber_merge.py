@@ -80,7 +80,7 @@ NOT_COMPUTED: int = -32000
 
 #: Fields that describe the extracted chambers alone.
 _SKIP = frozenset({
-    SOURCE_POINT, SOURCE_CELL, SOURCE_TAG, INTERFACE, "elemTag", "openingTag",
+    SOURCE_POINT, SOURCE_CELL, SOURCE_TAG, INTERFACE, "elemTag", "openingTag", "contactTag",
     "surfaceLabelMask", "surfaceLabel", "volumeNode", "volumeCell",
     "vtkOriginalPointIds", "vtkOriginalCellIds", "render_idx",
 })

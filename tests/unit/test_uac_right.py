@@ -18,7 +18,16 @@ The contract:
   alpha and beta in [0, 1], the appendage on the lateral half, the CS on
   the septal half, each structure at its template place;
 * the flat map from the stored values is the run's own map;
-* SVC and IVC labels swapped are refused.
+* SVC and IVC labels swapped are refused;
+* without the CS (no vessel there at all, as in a four-chamber mesh) and
+  without the appendage, what the atrium touched decides the side: points
+  outside the septal wall, as the extraction of a right atrium records
+  them, for the aorta and the left atrium; the cut with the larger mean
+  septal share of the two is taken. The run is fold-free, the cavae land
+  in their places, and moving the contact to the other wall moves the
+  septal half with it. With the appendage and no CS, the appendage
+  decides. With nothing, with the two markers on opposite walls, and with
+  an appendage on the contact's side, the run is refused and says why.
 """
 
 import sys
@@ -44,7 +53,8 @@ VESSELS = {tr.SVC: ((0.0, -0.5, 0.85), 0.30, 0.14),
 RAA_DIR = (0.7, 0.3, 0.6)
 
 
-def _atrium(res: int = 90, radius: float = 25.0, swap: bool = False) -> pv.PolyData:
+def _atrium(res: int = 90, radius: float = 25.0, swap: bool = False,
+            without=()) -> pv.PolyData:
     s = pv.Sphere(radius=radius, theta_resolution=res, phi_resolution=res).triangulate().clean()
     P = np.asarray(s.points)
     t = s.faces.reshape(-1, 4)[:, 1:]
@@ -53,8 +63,11 @@ def _atrium(res: int = 90, radius: float = 25.0, swap: bool = False) -> pv.PolyD
     tag = np.full(len(t), tr.BODY, int)
     keep = u[:, 1] < 0.75                                     # tricuspid valve opening
     d = np.array(RAA_DIR) / np.linalg.norm(RAA_DIR)
-    tag[np.arccos(np.clip(u @ d, -1, 1)) < 0.32] = tr.RAA
+    if tr.RAA not in without:
+        tag[np.arccos(np.clip(u @ d, -1, 1)) < 0.32] = tr.RAA
     for L, (dv, r_label, r_open) in VESSELS.items():
+        if L in without:
+            continue
         dv = np.array(dv) / np.linalg.norm(dv)
         ang = np.arccos(np.clip(u @ dv, -1, 1))
         if swap and L in (tr.SVC, tr.IVC):
@@ -89,8 +102,16 @@ def test_availability_says_why_not(atrium):
     tag = np.asarray(m.cell_data["elemTag"]).copy()
     tag[tag == tr.CS] = tr.BODY
     m.cell_data["elemTag"] = tag
+    assert right.availability(m)[0]                 # the appendage sides it
+    tag[tag == tr.RAA] = tr.BODY
+    m.cell_data["elemTag"] = tag
     ok, why = right.availability(m)
-    assert not ok and "CS" in why
+    assert not ok and "septal" in why
+    assert right.availability(m, contact=True)[0]
+    tag[tag == tr.SVC] = tr.BODY
+    m.cell_data["elemTag"] = tag
+    ok, why = right.availability(m, contact=True)
+    assert not ok and "SVC" in why
     assert not right.availability(None)[0]
 
 
@@ -222,3 +243,96 @@ def test_both_halves_hold_the_cut_at_the_same_place():
     assert np.abs(U[rim] - target).max() == 0.0
     U2, _, _ = slim(R, t, np.zeros(0, int), np.zeros((0, 2)), rim, target, iters=5)
     assert np.abs(U2[rim] - target).max() > 0.0                              # without: only in the limit
+
+
+# ---------------------------------------------------------------- no CS, no appendage
+def _septum(direction, radius: float = 27.0, spread: float = 0.5, n: int = 300):
+    """Points just outside the wall round *direction*, as the nodes a right
+    atrium shares with left-atrial tissue."""
+    rng = np.random.default_rng(0)
+    d = np.asarray(direction, float) / np.linalg.norm(direction)
+    v = d + spread * rng.normal(size=(n, 3)) / 2
+    return radius * v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+SEPTAL = (-1.0, 0.0, 0.0)
+
+
+@pytest.fixture(scope="module")
+def bare():
+    return _atrium(without=(tr.CS, tr.RAA))
+
+
+@pytest.fixture(scope="module")
+def bare_run(bare):
+    from ccdaf.core.uac.pipeline import Options
+    return right.compute(*_inputs(bare), Options(iterations=40), septum=_septum(SEPTAL))
+
+
+def test_the_template_leaves_out_what_is_missing():
+    assert tr.layout_for({tr.BODY, tr.SVC, tr.IVC, tr.CS, tr.RAA}) is tr.LAYOUT
+    lay_ = tr.layout_for({tr.BODY, tr.SVC, tr.IVC})
+    assert set(lay_.closed) == set() and set(lay_.ends) == {tr.SVC, tr.IVC}
+    assert lay_.far_c == tr.LAYOUT.far_c and lay_.near_c == tr.LAYOUT.near_c
+    assert tr.vessels_for({tr.SVC, tr.IVC, tr.RAA}) == (tr.SVC, tr.IVC)
+
+
+def test_the_septum_sides_a_bare_atrium(bare_run):
+    a = bare_run.attempt
+    assert a.folded_real == 0 and a.worst_miss < 0.02
+    s = bare_run.surface
+    for L, (a0, b0) in {tr.SVC: (0.55, tr.SVC_C[1]), tr.IVC: (0.55, tr.IVC_C[1])}.items():
+        pts = np.unique(s.t[s.tag == L])
+        centre = (np.median(bare_run.alpha[pts]), np.median(bare_run.beta[pts]))
+        assert abs(centre[0] - a0) < 0.08 and abs(centre[1] - b0) < 0.08, (tr.NAMES[L], centre)
+    body = np.unique(s.t[s.tag == tr.BODY])
+    septal = bare_run.alpha[body] > 0.5
+    assert np.median(s.P[body][septal, 0]) < 0 < np.median(s.P[body][~septal, 0])
+
+
+def test_the_septum_on_the_other_wall_moves_the_septal_half(bare):
+    from ccdaf.core.uac.pipeline import Options
+    run = right.compute(*_inputs(bare), Options(iterations=10), septum=_septum((1.0, 0.0, 0.0)))
+    s = run.surface
+    body = np.unique(s.t[s.tag == tr.BODY])
+    septal = run.alpha[body] > 0.5
+    assert np.median(s.P[body][septal, 0]) > 0 > np.median(s.P[body][~septal, 0])
+
+
+def test_without_the_cs_the_appendage_sides_it():
+    from ccdaf.core.uac.pipeline import Options
+    run = right.compute(*_inputs(_atrium(without=(tr.CS,))), Options(iterations=10))
+    s = run.surface
+    pts = np.unique(s.t[s.tag == tr.RAA])
+    assert np.median(run.alpha[pts]) < 0.5
+    assert abs(np.median(run.alpha[pts]) - tr.RAA_C[0]) < 0.08
+
+
+def test_nothing_to_side_it_is_refused(bare):
+    from ccdaf.core.uac.pipeline import UacError
+    with pytest.raises(UacError, match="which side is septal"):
+        right.compute(*_inputs(bare))
+
+
+def test_an_appendage_on_the_septum_is_refused():
+    from ccdaf.core.uac.pipeline import Options, UacError
+    m = _atrium(without=(tr.CS,))
+    with pytest.raises(UacError, match=r"left atrium \(\d+%\)"):
+        right.compute(*_inputs(m), Options(iterations=10), septum=_septum(RAA_DIR))
+
+
+def test_the_aorta_and_the_left_atrium_side_it_together(bare):
+    from ccdaf.core.uac.pipeline import Options, UacError
+    # The left atrium round the roof (half on each side), the aorta septal:
+    # their mean sides it. On opposite walls, the mean is a half: refused.
+    run = right.compute(*_inputs(bare), Options(iterations=10),
+                        aorta=_septum((-1.0, 0.6, 0.0), spread=0.3),
+                        septum=_septum((-0.4, -1.0, 0.0), spread=0.3))
+    s = run.surface
+    body = np.unique(s.t[s.tag == tr.BODY])
+    septal = run.alpha[body] > 0.5
+    assert np.median(s.P[body][septal, 0]) < 0 < np.median(s.P[body][~septal, 0])
+    with pytest.raises(UacError, match=r"left atrium \(\d+%\)"):
+        right.compute(*_inputs(bare), Options(iterations=10),
+                      aorta=_septum((-1.0, 0.6, 0.0), spread=0.3),
+                      septum=_septum((1.0, 0.0, 0.0)))

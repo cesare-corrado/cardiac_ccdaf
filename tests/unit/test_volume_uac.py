@@ -73,3 +73,25 @@ def test_write_adds_every_field(labelled):
     vu.write(grid, run)
     for name in vu.written_names():
         assert name in grid.point_data or name in grid.cell_data
+
+
+def test_a_right_atrium_without_cs_and_appendage_needs_its_contact():
+    # A right atrium with an SVC cap and the valve, and left-atrial tissue
+    # against the outside of its wall: extracted, it records where it
+    # touched the LA.
+    shell = _shell(body=2, plugs=((16, (0, 0, 1)), (8, (1, 0, 0))))
+    c = np.asarray(shell.cell_centers().points)
+    outside = (np.linalg.norm(c, axis=1) > 22.0) & (c[:, 0] < -18.0)
+    shell.cell_data["elemTag"] = np.where(outside, 1, shell.cell_data["elemTag"])
+    grid = extract_chambers(shell, LA_MAP, ["RA"]).grid
+    labels = label_atria(grid, tag_map.read(grid))
+    grid.point_data[LABEL_MASK_FIELD] = node_label_mask(grid, labels)
+    z = np.asarray(grid.cell_centers().points)[:, 2]
+    grid.cell_data["elemTag"] = np.select([z > 15, z < -15], [al.RA.regions["SVC"],
+                                                              al.RA.regions["IVC"]], al.RA.body)
+    grid.field_data["sourceTagMap"] = np.array([tag_map.encode(tag_map.read(grid))])
+    tag_map.write(grid, None)
+    assert vu.availability(grid) == (True, "")
+    del grid.point_data["contactTag"]
+    ok, why = vu.availability(grid)
+    assert not ok and "septal" in why

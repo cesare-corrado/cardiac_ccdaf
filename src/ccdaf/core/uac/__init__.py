@@ -58,6 +58,20 @@ def which_atrium(tags) -> str:
     return "both" if la and ra else ("RA" if ra else "LA")
 
 
+def contact_points(dataset) -> dict:
+    """Where a right atrium extracted from a four-chamber mesh touched the
+    left atrium and the aorta (:func:`ccdaf.core.chamber_extract.contact_nodes`):
+    ``{"septum": points, "aorta": points}`` in mesh units, each None when
+    there are none. The keywords :func:`compute` takes."""
+    from ccdaf.core.chamber_extract import contact_nodes
+    out = {}
+    for key, nodes in (("septum", contact_nodes(dataset, "LA")),
+                       ("aorta", contact_nodes(dataset, name="Ao"))):
+        out[key] = (np.asarray(dataset.points, dtype=float)[nodes]
+                    if len(nodes) else None)
+    return out
+
+
 def availability(dataset) -> Tuple[bool, str]:
     """Whether Compute UAC applies to *dataset*, and if not, why."""
     if dataset is None:
@@ -71,7 +85,8 @@ def availability(dataset) -> Tuple[bool, str]:
         return False, BOTH_ATRIA
     if side == "RA":
         from ccdaf.core.uac import right
-        return right.availability(dataset)
+        return right.availability(
+            dataset, any(v is not None for v in contact_points(dataset).values()))
     present = set(np.unique(np.asarray(dataset.cell_data[TAG]).astype(int)).tolist())
     missing = [template.NAMES[L] for L in REQUIRED if L not in present]
     if missing:
@@ -87,17 +102,21 @@ def inputs(mesh: pv.PolyData) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def compute(points: np.ndarray, triangles: np.ndarray, tags: np.ndarray,
-            options: Optional[Options] = None, **kw) -> UacRun:
+            options: Optional[Options] = None, *, septum=None, aorta=None,
+            **kw) -> UacRun:
     """UAC of the atrium the labels describe: the left atrium
     (:func:`ccdaf.core.uac.pipeline.compute`, unchanged) or the right one
-    (:func:`ccdaf.core.uac.right.compute`). Raises :class:`UacError`, also
-    for a surface holding both atria."""
+    (:func:`ccdaf.core.uac.right.compute`, told where it touched the left
+    atrium, *septum*, and the aorta: points in mm, or None; see
+    :func:`contact_points`). Raises
+    :class:`UacError`, also for a surface holding both atria."""
     side = which_atrium(tags)
     if side == "both":
         raise UacError(BOTH_ATRIA)
     if side == "RA":
         from ccdaf.core.uac import right
-        return right.compute(points, triangles, tags, options, **kw)
+        return right.compute(points, triangles, tags, options, septum=septum,
+                             aorta=aorta, **kw)
     return _pipeline.compute(points, triangles, tags, options, **kw)
 
 
@@ -155,6 +174,6 @@ def flat_mesh(mesh: pv.PolyData) -> pv.PolyData:
     return m
 
 
-__all__ = ["availability", "which_atrium", "BOTH_ATRIA", "inputs", "compute", "prepare", "write", "written_names",
+__all__ = ["availability", "contact_points", "which_atrium", "BOTH_ATRIA", "inputs", "compute", "prepare", "write", "written_names",
            "has_coordinates", "flat_mesh", "flat_from_values",
            "Options", "UacRun", "UacError", "available_solvers", "ALPHA", "BETA", "template"]

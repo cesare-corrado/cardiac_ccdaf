@@ -54,6 +54,18 @@ stayed put; its new nodes have `sourcePoint` -1 and every element
 `sourceCells` (see
 [Remeshing an extracted atrium](user-guide/atrial-surfaces.md#remeshing-an-extracted-atrium)).
 
+### Neighbours (`contactTag`)
+
+Extraction also writes the **point** array `contactTag`: on each node the
+kept tissue shares with something left behind other than a cap or a valve
+(tissue of another chamber, a great vessel, a plane), that neighbour's tag;
+0 elsewhere. A node on two neighbours takes the one with more tetrahedra
+there. A second extraction keeps the first mesh's neighbours, and a remesh
+that keeps the interface keeps the array. Compute UAC reads it to side a
+right atrium that has no CS and no appendage (see
+[UAC](user-guide/uac.md#without-the-cs-or-the-appendage)). It is saved with
+the volume and not offered for colouring.
+
 ### Not computed (`-32000`)
 
 A field the merge adds to the four-chamber mesh reads "not computed"

@@ -231,7 +231,8 @@ CATEGORICAL_FIELDS = ("elemTag", TISSUE_TAG, LABEL_FIELD, LABEL_MASK_FIELD,
 # from an endocardium back to its volume, and the openings' cap tags (an
 # integer per node, which draws as a meaningless smooth ramp).
 HIDDEN_COLOUR_FIELDS = (LABEL_MASK_FIELD, "volumeNode", "volumeCell",
-                        "openingTag", SOURCE_POINT, SOURCE_CELL, INTERFACE)
+                        "openingTag", "contactTag", SOURCE_POINT, SOURCE_CELL,
+                        INTERFACE)
 
 # EAM scalar bar: horizontal, along the bottom. Sizes are fractions of the
 # viewport, so the height giving a 20:1 bar on screen depends on the window's
@@ -4884,7 +4885,7 @@ class CCDAF(QtWidgets.QMainWindow):
         dlg = self._uac_dialog
         if self._uac_worker is not None or dlg is None or self.loader.mesh is None:
             return
-        worker = UacWorker(*dlg.inputs(), parent=self)
+        worker = UacWorker(*dlg.inputs(), parent=self, contact=dlg.contact())
         worker.status.connect(self._uac_status)
         worker.done.connect(self._uac_done)
         worker.failed.connect(self._uac_failed)
@@ -5283,7 +5284,11 @@ class CCDAF(QtWidgets.QMainWindow):
             scalars="render_idx",
             cmap=cmap,
             clim=(-0.5, len(all_tags) - 0.5),
-            categories=True,
+            # One colour per legend entry. Not ``categories=True``: that
+            # sizes the table by the values present, so a tagging with
+            # regions still missing (a right atrium with no CS) squeezed
+            # five legend entries onto three colours.
+            n_colors=len(all_tags),
             annotations=annotations,
             show_edges=True,
             edge_color="black",

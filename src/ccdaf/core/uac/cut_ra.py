@@ -30,6 +30,37 @@ cavae on the septal half. Each line is a shortest path over body tissue:
 * **Ring penalty** and **pockets**: as on the left atrium
   (:mod:`ccdaf.core.uac.cut`).
 
+Which half is septal
+--------------------
+The cut has two pieces; which is lateral is read from the labels, in this
+order:
+
+1. **The appendage**, when tagged: its piece is lateral.
+2. **The CS**, when tagged (and no appendage): its piece is septal.
+3. **What the atrium touched**, with neither: the points of the right
+   atrium that touch the aorta and left-atrial tissue, recorded when it is
+   extracted from a four-chamber mesh
+   (:func:`ccdaf.core.chamber_extract.contact_nodes`). Both lie against
+   the septal wall. Each point votes for the piece nearest it; a marker's
+   share is the part of its votes on a piece, and the piece with the
+   larger mean share of the markers is septal.
+
+A cut is accepted only when the cavae are on the septal half, the CS (if
+any) too and the appendage (if any) on the lateral half. Without
+recorded contact the first such cut is taken. With it, every candidate
+cut is built and the one with the largest mean septal share is taken,
+when that mean is at least :data:`CONTACT_SHARE`.
+
+Why both markers, and the mean: measured on four-chamber cohort right
+atria, neither marker alone picks a good cut every time. The left
+atrium's share is near 1 or near 0 for most candidate cuts (it touches
+the septum and the posterior wall between the cavae), but 0.67 for every
+cut of one atrium; the aorta's is graded and stayed under 0.8 in every
+cut of two atria. The mean picked a cut with a mean share of 0.80 to 0.99
+on each. Without the CS there is no barrier on the IVC line (and
+without the appendage none on the SVC line): the line is the plain
+shortest path the paper takes.
+
 The cut is laid out like the left atrium's: the SVC line plays the left
 atrium's lateral line, the IVC line its septal line, the lateral half its
 posterior half (piece 0) and the septal half its anterior half (piece 1).
@@ -38,6 +69,7 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.sparse.csgraph import dijkstra
+from scipy.spatial import cKDTree
 
 from ccdaf.core.uac import template_ra as tr
 from ccdaf.core.uac.cut import Anatomy, Cut, CutError, build_anatomy, label_rings, split_by_cut, tidy_cut
@@ -45,14 +77,34 @@ from ccdaf.core.uac.mesh_ops import NoPath, arcs, edge_table, graph, neighbours,
 
 LABELS = tr.VESSELS + (tr.RAA,)
 
+#: Mean septal share of the recorded contact (aorta, left atrium) the
+#: chosen cut must reach (see the module notes).
+CONTACT_SHARE = 0.6
+
+
+def present(tag: np.ndarray) -> tuple:
+    """The labels of :data:`LABELS` found in *tag*."""
+    return tuple(L for L in LABELS if (tag == L).any())
+
 
 def anatomy(P: np.ndarray, t: np.ndarray, tag: np.ndarray) -> Anatomy:
-    missing = [tr.NAMES[L] for L in (tr.BODY,) + LABELS if not (tag == L).any()]
+    missing = [tr.NAMES[L] for L in tr.NEEDED if not (tag == L).any()]
     if missing:
         raise CutError("Labels missing: " + ", ".join(missing) + ". The right atrium needs "
-                       "body 1, SVC 21, IVC 23, CS 25 and RAA 27.")
-    return build_anatomy(P, t, tag, LABELS, body_label=tr.BODY, names=tr.NAMES,
+                       "body 2, SVC 21 and IVC 23 (CS 25 and RAA 27 when present).")
+    return build_anatomy(P, t, tag, present(tag), body_label=tr.BODY, names=tr.NAMES,
                          valve="tricuspid valve")
+
+
+def septal_share(P: np.ndarray, t: np.ndarray, piece: np.ndarray,
+                 septum: np.ndarray) -> float:
+    """Share of the *septum* points (``(k, 3)``) nearer piece 1 than piece 0."""
+    d = []
+    for pc in (0, 1):
+        nodes = np.unique(t[piece == pc])
+        d.append(cKDTree(P[nodes]).query(septum)[0])
+    votes1, votes0 = int(np.sum(d[1] < d[0])), int(np.sum(d[0] < d[1]))
+    return votes1 / max(votes0 + votes1, 1)
 
 
 #: The IVC ostium is at least this many times as far from the appendage as
@@ -112,11 +164,22 @@ def _starts(ring: np.ndarray, end: int, P: np.ndarray, dTV: np.ndarray, k: int =
 
 def find_cut(P: np.ndarray, t: np.ndarray, tag: np.ndarray, anat: Anatomy, *,
              roof_first: bool = False, ring_penalty: float = 4.0,
-             penalty_mm: float = 2.0) -> Cut:
+             penalty_mm: float = 2.0, septum=None, aorta=None) -> Cut:
     """The cut, or :class:`CutError` saying what is wrong. ``roof_first`` is
     accepted for the left atrium's interface; the roof here is always laid
-    first."""
+    first. *septum* and *aorta*: points (mm) where the right atrium touches
+    the left atrium and the aorta, or None (see the module notes)."""
     n = len(P)
+    has = set(present(tag))
+    has_cs, has_raa = tr.CS in has, tr.RAA in has
+    marks = {name: np.asarray(pts, float)
+             for name, pts in (("aorta", aorta), ("septum", septum))
+             if pts is not None and len(pts)}
+
+    def shares(piece):
+        return {name: septal_share(P, t, piece, pts) for name, pts in marks.items()}
+    if not (has_cs or has_raa or marks):
+        raise CutError(NO_SIDE)
     ring, TV = anat.ring, anat.mv
     edgeset = set(map(tuple, np.unique(edge_table(t)[0], axis=0).tolist()))
     nbrs = neighbours(t)
@@ -153,8 +216,8 @@ def find_cut(P: np.ndarray, t: np.ndarray, tag: np.ndarray, anat: Anatomy, *,
         b[ring[L]] = False
         return b
 
-    bar_ivc = barrier_for(tr.CS, tr.IVC)
-    bar_svc = barrier_for(tr.RAA, tr.SVC)
+    bar_ivc = barrier_for(tr.CS, tr.IVC) if has_cs else np.zeros(n, bool)
+    bar_svc = barrier_for(tr.RAA, tr.SVC) if has_raa else np.zeros(n, bool)
 
     def build(p1, p3, half_s, half_i, barrier):
         allowed = body.copy()
@@ -196,18 +259,25 @@ def find_cut(P: np.ndarray, t: np.ndarray, tag: np.ndarray, anat: Anatomy, *,
             raise CutError("the cut does not split the atrium")
         sizes = np.bincount(comp)
         big = np.argsort(sizes)[::-1][:2]
-        raa0 = (tag[comp == big[0]] == tr.RAA).sum()
-        raa1 = (tag[comp == big[1]] == tr.RAA).sum()
-        lat_c, sep_c = (big[0], big[1]) if raa0 > raa1 else (big[1], big[0])
         piece = np.full(len(t), -1)
-        piece[comp == lat_c] = 0
-        piece[comp == sep_c] = 1
+        piece[comp == big[0]] = 0
+        piece[comp == big[1]] = 1
+        if has_raa or has_cs:
+            L = tr.RAA if has_raa else tr.CS
+            first = (tag[piece == 0] == L).sum() > (tag[piece == 1] == L).sum()
+            swap = first != has_raa          # the RAA's piece is 0, the CS's 1
+        else:
+            swap = float(np.mean(list(shares(piece).values()))) < 0.5
+        if swap:
+            piece[piece >= 0] = 1 - piece[piece >= 0]
         return cut, piece, corners, int(np.isin(comp, big, invert=True).sum())
 
     starts_s = _starts(ring[tr.SVC], p2, P, dTV)
     starts_i = _starts(ring[tr.IVC], p4, P, dTV)
     attempts = []
-    for use_barrier in (True, False):
+    best = None
+    barriers = (True, False) if (has_cs or has_raa) else (False,)
+    for use_barrier in barriers:
         barrier = (bar_ivc | bar_svc) if use_barrier else np.zeros(n, bool)
         if use_barrier:
             barrier[[p2, p4]] = False
@@ -225,32 +295,54 @@ def find_cut(P: np.ndarray, t: np.ndarray, tag: np.ndarray, anat: Anatomy, *,
                             attempts.append({"error": str(exc)})
                             continue
                         where = {L: int(np.bincount(piece[tag == L] + 1, minlength=3).argmax()) - 1
-                                 for L in LABELS}
-                        ok = (where[tr.SVC] == where[tr.IVC] == where[tr.CS] == 1
-                              and where[tr.RAA] == 0)
+                                 for L in has}
+                        ok = all(where[L] == (0 if L == tr.RAA else 1) for L in has)
                         for pc in (0, 1):
                             nodes_pc = np.unique(t[piece == pc])
                             ok = ok and bool(np.isin([cut[0], cut[-1]], nodes_pc).all())
-                        attempts.append({"where": where})
-                        if ok:
-                            return Cut(cut, piece, corners, "shortest", use_barrier, stray)
+                        share = shares(piece) if marks else {}
+                        attempts.append({"where": where, "share": share})
+                        if not ok:
+                            continue
+                        found = Cut(cut, piece, corners, "shortest", use_barrier, stray)
+                        if not marks:
+                            return found
+                        score = float(np.mean(list(share.values())))
+                        if best is None or score > best[0]:
+                            best = (score, found)
+    if best is not None and best[0] >= CONTACT_SHARE:
+        return best[1]
     raise CutError(diagnose(attempts))
+
+
+NO_SIDE = ("The right atrium has no CS and no appendage label, and nothing records what "
+           "it touched, so nothing says which side is septal. Tag the CS or the appendage, "
+           "or extract the right atrium from a four-chamber mesh with the aorta or the left "
+           "atrium in it (both lie against the septal wall).")
+
+_WHAT = {"aorta": "aorta", "septum": "left atrium"}
 
 
 def diagnose(attempts) -> str:
     """Say, in terms of the labels, why no cut worked."""
-    split = [a["where"] for a in attempts if "where" in a]
+    split = [a for a in attempts if "where" in a]
     if split:
-        def score(w):
-            return ((w[tr.SVC] == 1) + (w[tr.IVC] == 1) + (w[tr.CS] == 1) + (w[tr.RAA] == 0))
-        best = max(split, key=score)
-        wrong = [tr.NAMES[L] for L, s in ((tr.SVC, 1), (tr.IVC, 1), (tr.CS, 1), (tr.RAA, 0))
-                 if best[L] != s]
-        return ("No valid cut. No cut puts the appendage on the lateral half and the CS and "
-                "both cavae on the septal half; the closest attempt misplaced "
-                f"{', '.join(wrong)}. Check the CS and appendage labels.")
+        def wrong(a):
+            out = [tr.NAMES[L] for L, side in a["where"].items()
+                   if side != (0 if L == tr.RAA else 1)]
+            if a["share"] and np.mean(list(a["share"].values())) < CONTACT_SHARE:
+                out.append("the contact with the " + " and the ".join(
+                    f"{_WHAT[k]} ({100 * v:.0f}%)" for k, v in a["share"].items())
+                    + " (share on the septal half)")
+            return out
+        best = min(split, key=lambda a: (len(wrong(a)), -sum(a["share"].values())))
+        return ("No valid cut. No cut puts the appendage (if tagged) on the lateral half and "
+                "the CS (if tagged), both cavae and the contact with the aorta and the left "
+                "atrium (if recorded) on the septal half; "
+                f"the closest attempt misplaced {', '.join(wrong(best))}. Check the labels.")
     return ("No valid cut. No path for the cut lines over body tissue; check that body tissue "
             "surrounds both cavae, the CS and the appendage.")
 
 
-__all__ = ["anatomy", "check_sides", "find_cut", "diagnose", "LABELS", "SIDE_RATIO"]
+__all__ = ["anatomy", "check_sides", "find_cut", "diagnose", "present", "septal_share",
+           "LABELS", "SIDE_RATIO", "CONTACT_SHARE", "NO_SIDE"]
