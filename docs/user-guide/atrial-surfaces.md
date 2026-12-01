@@ -142,7 +142,9 @@ on the endocardium and then carried into the wall.
    Where the openings are only about two rim edges apart, the corridor
    reaches the rim and a few of its triangles are body (9 of 287 there,
    after a 0.7 mm remesh). The UAC are unaffected: on that mesh they had 0
-   folded triangles with and without the corridor.
+   folded triangles with and without the corridor. **Refine opening rims**
+   before the remesh avoids it (see
+   [Remeshing an extracted atrium](#remeshing-an-extracted-atrium)).
 4. Correct as usual (see [Manual correction](manual-correction.md)): every
    tool works, including **Band at opening** for a vein clipped at its
    ostium. Press **Accept tagging** when done; it gives any triangle left
@@ -235,16 +237,19 @@ the LSPV and LIPV openings are 1.5 mm apart on the wall, about one element,
 so only a one-triangle corridor of body fits between their bands; at
 0.5 mm the strip between them is three elements wide.
 
-1. **Extract chambers…**, choosing the atrium.
-2. **Remesh volume** (see [Post-processing](post-processing.md#keep-the-interface-with-the-source-mesh))
+1. **Refine opening rims…** (optional), on the four-chamber mesh, choosing
+   the atrium and the longest rim edge, then save the result. See below.
+2. **Extract chambers…**, choosing the atrium.
+3. **Remesh volume** (see [Post-processing](post-processing.md#keep-the-interface-with-the-source-mesh))
    with **Adapt the boundary too** and **Keep the interface with the source
    mesh** ticked. The faces the atrium shares with the rest of the heart
    stay where they are; the endocardium and the rest of the epicardium are
    remeshed.
-3. **Merge into source mesh…**, choosing the four-chamber file. The old
+4. **Merge into source mesh…**, choosing the four-chamber file (the refined
+   one, if you refined the rims). The old
    atrial elements are removed and the remeshed ones put in their place,
    joined at the interface. The result is a new four-chamber mesh.
-4. Save it, and continue from there: **Extract chambers…** again, then
+5. Save it, and continue from there: **Extract chambers…** again, then
    label, tag, and compute as usual.
 
 The merge refuses an atrium whose interface moved (remeshed without the
@@ -262,6 +267,40 @@ Two things to know:
 - **A tag shared by both atria is split again** when you extract from the
   new mesh, on its new elements, so a few of its elements can change side
   (271 of 193,717 on the mesh above).
+
+### Refining the opening rims
+
+The remesh keeps the faces the atrium shares with its caps and valves, so
+the rims keep the edges of the four-chamber mesh (about 0.9 mm, up to
+1.3 mm, on the mesh above). Where two openings are close, two rows of
+triangles do not fit between them on such edges. Moving the rim nodes does
+not help, as it keeps the number of edges; the rims need more nodes.
+
+**Actions → Refine opening rims…** splits every edge longer than the length
+you give where the tissue of the chambers ticked meets their caps and
+valves (the cap and valve roles of the tag names). Each element on such an
+edge, tissue and cap alike, is cut in two at the edge's midpoint, in
+passes, until no rim edge is longer. So:
+
+- the mesh stays conforming and nothing changes shape: the volume of each
+  tag and the area of the surface are unchanged;
+- the halves keep every element field (tags, fibres); a new node takes the
+  mean of its edge's two nodes for a decimal field, and for an integer
+  field the value both share, or 0;
+- the result is a new four-chamber mesh. Save it: extract from it, and
+  merge back into it.
+
+Use a length no longer than the remesh size, so the remesh can place small
+elements along the rims. The default is 0.45 mm.
+
+**Measured on the four-chamber mesh above (left atrium, 0.45 mm, then a
+0.7 mm remesh)**
+
+| Step | Result |
+|---|---|
+| Refine opening rims | 14,966 edges split in 8 passes; longest rim edge 1.32 to 0.45 mm; 2,331,143 to 2,400,720 elements; volume of each tag and the surface area unchanged; 80 s |
+| Remesh and merge | 257,459 elements replaced by 883,093; volume +0.01% |
+| Bands | 51 corridor triangles between the LSPV and LIPV, none on the rim (9 without the refinement) |
 
 ## Measured accuracy
 

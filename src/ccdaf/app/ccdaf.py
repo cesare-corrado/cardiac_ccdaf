@@ -128,11 +128,12 @@ from ccdaf.core.surface_labels import (
 )
 from ccdaf.gui.surface_labels_dialog import SurfaceLabelsDialog
 from ccdaf.gui.atrial_labels_dialog import AtrialLabelsDialog
-from ccdaf.gui.chamber_extract_dialog import ChamberExtractDialog
+from ccdaf.gui.chamber_extract_dialog import ChamberExtractDialog, RimRefineDialog
 from ccdaf.core.chamber_extract import (
     INTERFACE, SOURCE_CELL, SOURCE_POINT, available_chambers, extract_chambers,
 )
 from ccdaf.core.chamber_merge import MergeError, merge_into
+from ccdaf.core.rim_refine import refine_rims
 from ccdaf.core import volume_tags
 from ccdaf.core.uac import volume as volume_uac
 from ccdaf.core.uac import volume_fibres
@@ -532,6 +533,12 @@ class CCDAF(QtWidgets.QMainWindow):
             "and the legend read these names instead of the numbers.")
         self.act_tag_names.triggered.connect(self._action_tag_names)
         actions_menu.addAction(self.act_tag_names)
+        self.act_refine_rims = QtWidgets.QAction("Refine opening rims…", self)
+        self.act_refine_rims.setStatusTip(
+            "Split the long edges where chambers meet their caps and valves, "
+            "so a remesh after extraction can refine the rims.")
+        self.act_refine_rims.triggered.connect(self._action_refine_rims)
+        actions_menu.addAction(self.act_refine_rims)
         self.act_extract_chambers = QtWidgets.QAction("Extract chambers…", self)
         self.act_extract_chambers.setStatusTip(
             "Keep the tissue of some chambers (for example both atria) and "
@@ -3915,6 +3922,8 @@ class CCDAF(QtWidgets.QMainWindow):
             can_extract, extract_why = True, ""
         self.act_extract_chambers.setEnabled(can_extract)
         self.act_extract_chambers.setToolTip(extract_why)
+        self.act_refine_rims.setEnabled(can_extract)
+        self.act_refine_rims.setToolTip(extract_why)
         if self._seg_array is not None:
             can_merge, merge_why = False, "Close the segmentation first."
         elif self.loader.kind != VOLUME or self.loader.grid is None:
@@ -4300,6 +4309,35 @@ class CCDAF(QtWidgets.QMainWindow):
         QtWidgets.QApplication.restoreOverrideCursor()
         self._replace_volume(result.grid)
         self.statusBar().showMessage(result.summary())
+
+    def _action_refine_rims(self) -> None:
+        """Actions → Refine opening rims…: split long rim edges."""
+        grid = self.loader.grid
+        tags = self._element_tag_values()
+        if self.loader.kind != VOLUME or grid is None or tags is None:
+            return
+        mapping = self._tag_map_in_use()
+        present = np.unique(tags)
+        dlg = RimRefineDialog(available_chambers(mapping, present),
+                              mapping, present, parent=self)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        mm = UNITS[guess_unit(grid)]
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            result = refine_rims(grid, mapping, dlg.chambers(), dlg.target_mm() / mm)
+        except ValueError as exc:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.warning(self, "Refine opening rims", str(exc))
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        self._replace_volume(result.grid)
+        text = result.summary(mm)
+        self.statusBar().showMessage(text)
+        QtWidgets.QMessageBox.information(
+            self, "Refine opening rims",
+            text + "\n\nSave this mesh: extract the chambers from it, and "
+            "merge back into it.")
 
     def _action_merge_chambers(self) -> None:
         """Actions → Merge into source mesh…: put the extracted chambers'
