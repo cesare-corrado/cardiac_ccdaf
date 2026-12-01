@@ -71,6 +71,21 @@ rim tag; a new node has none. The element ids do not survive (every
 element is new), but the list of extracted elements does, so the merge
 knows what to replace. The source tags of a region-tagged volume ride with
 ``elemTag`` as part of the MMG reference, so they come back exact too.
+
+Size at the interface
+---------------------
+A fixed interface keeps its edges, so its faces cannot grow, but MMG
+asked for one size (``hsiz``) makes the faces next to it that size at
+once. Where two openings are close, as the left veins can be (1.5 mm),
+two rows of 0.9 mm faces then fill the gap, and the vein bands of
+:func:`ccdaf.core.volume_tags.band_openings` cannot keep a corridor
+between them without giving away rim faces. So with ``fix_interface``
+and a size, MMG is given a size per node instead (its metric): each
+interface node takes the mean length of its interface edges, capped at
+the requested size, and every other node the requested size. MMG's
+gradation (``hgrad``) then grows the size away from the interface. After
+:mod:`ccdaf.core.rim_refine`, the rims are fine (0.45 mm by default) and
+the faces next to them stay close to that.
 """
 from __future__ import annotations
 
@@ -117,6 +132,12 @@ _ID_POINT_FIELDS = {SOURCE_POINT: -1, INTERFACE: 0, OPENING_FIELD: 0}
 #: discretisation it is being meshed at, and is what every validated run
 #: used.
 HAUSDORFF_FRACTION: float = 0.2
+
+#: Gradation from the fixed interface (MMG's ``hgradreq``), used with
+#: ``fix_interface`` when the caller gives no gradation: MMG's own
+#: gradation default. MMG's default for this one is looser (2.3), which
+#: lets the faces next to a fine rim be twice its edges at once.
+INTERFACE_GRADATION: float = 1.3
 
 
 @dataclass
@@ -345,6 +366,32 @@ def _drop_unused_vertices(points: np.ndarray, tets: np.ndarray,
     return points[used], remap[tets] if tets.size else tets
 
 
+def interface_sizes(grid, size: float) -> np.ndarray:
+    """The size MMG is asked for at each node of *grid* (mesh units):
+    *size*, or at a node of the recorded interface the mean length of its
+    interface edges when that is shorter (see the module notes)."""
+    grid = pv.wrap(grid)
+    out = np.full(grid.n_points, float(size))
+    if INTERFACE not in grid.point_data:
+        return out
+    on = np.asarray(grid.point_data[INTERFACE]) > 0
+    surface = boundary_surface(grid)
+    origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+    tri = origin[np.asarray(surface.faces).reshape(-1, 4)[:, 1:]]
+    tri = tri[on[tri].all(1)]
+    if not len(tri):
+        return out
+    edges = np.unique(np.sort(np.concatenate(
+        [tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [0, 2]]]), axis=1), axis=0)
+    P = np.asarray(grid.points, dtype=float)
+    length = np.linalg.norm(P[edges[:, 0]] - P[edges[:, 1]], axis=1)
+    total = np.bincount(edges.ravel(), np.repeat(length, 2), grid.n_points)
+    count = np.bincount(edges.ravel(), minlength=grid.n_points)
+    has = count > 0
+    out[has] = np.minimum(out[has], total[has] / count[has])
+    return out
+
+
 def remesh(grid,
            options: Optional[RemeshOptions] = None,
            on_status: Optional[Callable[[str], None]] = None):
@@ -373,6 +420,20 @@ def remesh(grid,
                 on_status(f"Boundary tolerance not set; using "
                           f"{sent['hausd']:.3g} (a fifth of the element "
                           f"size).")
+    size = options.target_edge or options.max_edge
+    if options.fix_interface and size > 0.0:
+        # A size per node instead of one: fine next to the interface.
+        sizes = interface_sizes(source, size)
+        mesh.set_field("metric", sizes.reshape(-1, 1))
+        sent.pop("hsiz", None)
+        if INTERFACE_GRADATION:
+            sent["hgradreq"] = float(options.gradation or INTERFACE_GRADATION)
+        if on_status is not None:
+            fine = sizes < size
+            if fine.any():
+                on_status(f"Size at {int(fine.sum())} interface nodes taken "
+                          f"from their edges ({sizes[fine].min():.3g} to "
+                          f"{sizes[fine].max():.3g}).")
     try:
         report = mesh.remesh(**sent)
     except Exception as exc:
@@ -434,5 +495,5 @@ def _carry_ids(source, result, on_status=None) -> None:
                       "fits its source mesh.")
 
 
-__all__ = ["RemeshOptions", "remesh", "encode_tags", "decode_tags",
+__all__ = ["RemeshOptions", "remesh", "interface_sizes", "encode_tags", "decode_tags",
            "TAG_FIELD", "HAUSDORFF_FRACTION"]

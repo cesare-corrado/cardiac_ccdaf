@@ -302,6 +302,17 @@ The remeshed chambers then fit back into the source mesh with
 On the left atrium of a four-chamber mesh, all 7,275 interface nodes came
 back where they were.
 
+With a target edge (or a max edge), the size is then set per node rather
+than once: a node on the interface asks for the mean length of its
+interface edges, if that is shorter than the target, and every other node
+for the target. The size grows away from the interface by at most the
+gradation (1.3 unless you set one) from one edge to the next. So the
+elements next to a finely split rim stay small (see
+[Refining the opening rims](atrial-surfaces.md#refining-the-opening-rims)):
+on the left atrium above, remeshed at 1.0 mm, the triangles between the two
+left veins went from 0.79 to 0.51 mm (median), at the cost of 28% more
+elements.
+
 ### What happens to the fields
 
 MMG carries an integer reference per element through the adaptation, so the
