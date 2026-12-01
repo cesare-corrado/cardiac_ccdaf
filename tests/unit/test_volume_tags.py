@@ -253,6 +253,42 @@ def test_two_close_bands_keep_a_corridor_of_body():
     assert _shared_vertices(tri, tags, (a, b)) == 0
 
 
+def test_rim_faces_give_way_last():
+    # Two slits three faces apart: room for a rim row of each and a
+    # corridor between, if the faces off the rims give way first.
+    from ccdaf.core.opening_band import keep_apart
+    plane = pv.Plane(i_size=20, j_size=10, i_resolution=80, j_resolution=40
+                     ).triangulate()
+    c = np.asarray(plane.cell_centers().points)
+    hole = (np.abs(c[:, 1]) < 1.0) & ((np.abs(c[:, 0] + 1.5) < 1.0)
+                                     | (np.abs(c[:, 0] - 1.25) < 1.0))
+    strip = plane.extract_cells(np.where(~hole)[0]).extract_surface(
+        algorithm="dataset_surface")
+    tri = np.asarray(strip.faces).reshape(-1, 4)[:, 1:]
+    a, b = al.LA.regions["LSPV"], al.LA.regions["LIPV"]
+    tags = np.full(strip.n_cells, al.LA.body)
+    tags[band_faces(strip, (-1.5, 0.0, 0.0), 2.0)[0]] = a
+    tags[band_faces(strip, (1.25, 0.0, 0.0), 2.0)[0]] = b
+    inner = [lp for lp in boundary_loops(strip)
+             if np.abs(np.asarray(strip.points)[lp][:, 0]).max() < 5]
+    assert len(inner) == 2
+    rim = np.isin(tri, np.concatenate(inner)).any(1) & (tags != al.LA.body)
+    plain = tags.copy()
+    keep_apart(tri, plain, al.LA.regions.values(), al.LA.body)
+    assert (rim & (plain != tags)).sum() > 0        # the old rule loses some
+    kept = tags.copy()
+    keep_apart(tri, kept, al.LA.regions.values(), al.LA.body, protect=rim)
+    assert (kept[rim] == tags[rim]).all()
+    assert _shared_vertices(tri, kept, (a, b)) == 0
+    assert np.all((kept == tags) | (kept == al.LA.body))
+    # Rims that touch still give way: no vertex is ever shared.
+    tags = np.full(strip.n_cells, al.LA.body)
+    tags[c[~hole][:, 0] < 0] = a
+    tags[c[~hole][:, 0] >= 0] = b
+    keep_apart(tri, tags, (a, b), al.LA.body, protect=np.ones(len(tags), bool))
+    assert _shared_vertices(tri, tags, (a, b)) == 0
+
+
 def test_band_at_opening_yields_to_a_vein_already_there():
     from ccdaf.interaction.manual_editor import ManualEditor
     plane = pv.Plane(i_size=20, j_size=10, i_resolution=80, j_resolution=40

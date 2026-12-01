@@ -261,6 +261,37 @@ def test_a_remesh_keeps_the_interface_exactly(remeshed):
     assert np.array_equal(out.field_data[SOURCE_CELLS], la.field_data[SOURCE_CELLS])
 
 
+def test_the_interface_sets_the_size_next_to_it():
+    from unittest import mock
+
+    from ccdaf.core import volume_postprocessor as vp
+    la = _extract(["LA"])
+    on = np.asarray(la.point_data[INTERFACE]) > 0
+    sizes = vp.interface_sizes(la, 2.0)
+    # The bar's interface edges are 1 to 1.14 long; elsewhere the request.
+    assert (sizes[~on] == 2.0).all()
+    assert sizes[on].min() == pytest.approx(1.0) and sizes[on].max() < 1.2
+    assert (vp.interface_sizes(la, 0.5) == 0.5).all()      # capped
+
+    def near(g):
+        on = np.asarray(g.point_data[INTERFACE]) > 0
+        T = tetrahedra(g)[on[tetrahedra(g)].any(1)]
+        P = np.asarray(g.points)
+        return np.mean([np.linalg.norm(P[T[:, i]] - P[T[:, j]], axis=1).mean()
+                        for i in range(4) for j in range(i + 1, 4)])
+    options = RemeshOptions(target_edge=2.0, freeze_boundary=False,
+                            fix_interface=True)
+    said = []
+    sized = remesh(la, options, on_status=said.append)
+    assert any("interface nodes" in m for m in said)
+    with mock.patch.object(vp, "interface_sizes",
+                           lambda g, s: np.full(pv.wrap(g).n_points, float(s))):
+        uniform = remesh(la, options)
+    assert near(sized) < near(uniform)
+    back = np.asarray(sized.point_data[INTERFACE]) > 0
+    assert back.sum() == on.sum()                           # still exact
+
+
 def test_remeshed_chambers_replace_their_elements(remeshed):
     bar = _bar()
     la, out = remeshed

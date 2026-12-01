@@ -139,11 +139,14 @@ on the endocardium and then carried into the wall.
    line of shared vertices; the band triangles at those vertices go back to
    the body, which keeps a corridor one triangle wide between the veins (on
    one four-chamber mesh, 40 of the LSPV and LIPV bands' 697 triangles).
-   Where the openings are only about two rim edges apart, the corridor
-   reaches the rim and a few of its triangles are body (9 of 287 there,
-   after a 0.7 mm remesh). The UAC are unaffected: on that mesh they had 0
-   folded triangles with and without the corridor. **Refine opening rims**
-   before the remesh avoids it (see
+   The triangles off the rims give way first; a triangle on a vein's rim
+   gives way only where it still touches another vein's band after that.
+   Where the openings are only about two triangles apart, that still
+   happens: on the mesh below, after a 0.7 mm remesh without refined rims,
+   9 of the 287 rim triangles there became body, and 6 with this rule.
+   The UAC are unaffected: on that mesh they had 0 folded triangles with
+   and without the corridor. **Refine opening rims** before the remesh
+   avoids it (see
    [Remeshing an extracted atrium](#remeshing-an-extracted-atrium)).
 4. Correct as usual (see [Manual correction](manual-correction.md)): every
    tool works, including **Band at opening** for a vein clipped at its
@@ -291,7 +294,10 @@ passes, until no rim edge is longer. So:
   merge back into it.
 
 Use a length no longer than the remesh size, so the remesh can place small
-elements along the rims. The default is 0.45 mm.
+elements along the rims. The default is 0.45 mm. With **Keep the interface
+with the source mesh**, the remesh also keeps the elements next to the rims
+close to the rims' size (see
+[Post-processing](post-processing.md#keep-the-interface-with-the-source-mesh)).
 
 **Measured on the four-chamber mesh above (left atrium, 0.45 mm, then a
 0.7 mm remesh)**
@@ -299,8 +305,25 @@ elements along the rims. The default is 0.45 mm.
 | Step | Result |
 |---|---|
 | Refine opening rims | 14,966 edges split in 8 passes; longest rim edge 1.32 to 0.45 mm; 2,331,143 to 2,400,720 elements; volume of each tag and the surface area unchanged; 80 s |
-| Remesh and merge | 257,459 elements replaced by 883,093; volume +0.01% |
-| Bands | 51 corridor triangles between the LSPV and LIPV, none on the rim (9 without the refinement) |
+| Remesh and merge | 257,459 elements replaced by 938,737; volume +0.02% |
+| Bands | 48 corridor triangles between the LSPV and LIPV, none on the rim (9 without the refinement) |
+
+**Rim triangles of the four veins and the appendage that became body, by
+remesh size, after refining the rims (same mesh; "before" is the corridor
+rule without rim triangles giving way last)**
+
+| Remesh | Elements next to the rims | Triangles between LSPV and LIPV (median edge) | Rim triangles lost, before / now |
+|---|---|---|---:|
+| 0.7 mm | one size | 39 (0.48 mm) | 0 / 0 |
+| 0.7 mm | interface size | 48 (0.47 mm) | 0 / 0 |
+| 1.0 mm | one size | 23 (0.79 mm) | 9 / 0 |
+| 1.0 mm | interface size | 49 (0.51 mm) | 4 / 0 |
+
+The interface size costs elements where the remesh is coarse (437,000
+against 340,000 at 1.0 mm; 939,000 against 883,000 at 0.7 mm). It
+matters where the corridor rule alone is not enough: on one 0.7 mm remesh
+whose triangles between the two veins were 0.71 mm (median), 6 rim
+triangles still became body.
 
 ## Measured accuracy
 

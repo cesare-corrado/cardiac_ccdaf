@@ -99,18 +99,9 @@ def band_faces(mesh: pv.PolyData, point, width: float
     return faces, loop
 
 
-def keep_apart(tri: np.ndarray, tags: np.ndarray, regions, body: int,
-               only: Optional[int] = None) -> int:
-    """Give *body* every face of a region in *regions* that touches a vertex
-    of two of them, in place: no vertex is then shared by two regions.
-
-    With *only*, just that region's faces give way (a band just placed
-    yields to the regions already there). Returns the faces changed.
-    """
-    regions = np.asarray(list(regions))
-    on = np.isin(tags, regions)
-    if not on.any():
-        return 0
+def _shared_vertices(tri: np.ndarray, tags: np.ndarray, on: np.ndarray
+                     ) -> np.ndarray:
+    """Per vertex: do faces of two regions (the faces *on*) meet there?"""
     n = int(tri.max()) + 1
     # Per vertex, the smallest and largest region label of its faces:
     # different means two regions meet there.
@@ -119,14 +110,38 @@ def keep_apart(tri: np.ndarray, tags: np.ndarray, regions, body: int,
     for k in range(3):
         np.minimum.at(lo, tri[on, k], tags[on])
         np.maximum.at(hi, tri[on, k], tags[on])
-    shared = hi > lo
-    if not shared.any():
-        return 0
-    give = on & shared[tri].any(1)
-    if only is not None:
-        give &= tags == only
-    tags[give] = body
-    return int(give.sum())
+    return hi > lo
+
+
+def keep_apart(tri: np.ndarray, tags: np.ndarray, regions, body: int,
+               only: Optional[int] = None,
+               protect: Optional[np.ndarray] = None) -> int:
+    """Give *body* every face of a region in *regions* that touches a vertex
+    of two of them, in place: no vertex is then shared by two regions.
+
+    With *only*, just that region's faces give way (a band just placed
+    yields to the regions already there). With *protect* (a mask over the
+    faces), the other faces give way first, and a protected face only
+    where it still meets another region after that: the faces on a vein's
+    rim, say, keep their tag where the corridor fits beside them. Returns
+    the faces changed.
+    """
+    regions = np.asarray(list(regions))
+    before = tags.copy()
+    passes = ([~np.asarray(protect, dtype=bool)] if protect is not None
+              else []) + [np.ones(len(tags), dtype=bool)]
+    for may in passes:
+        on = np.isin(tags, regions)
+        if not on.any():
+            break
+        shared = _shared_vertices(tri, tags, on)
+        if not shared.any():
+            break
+        give = on & shared[tri].any(1) & may
+        if only is not None:
+            give &= tags == only
+        tags[give] = body
+    return int(np.sum(tags != before))
 
 
 def loop_band(mesh: pv.PolyData, loop: np.ndarray, width: float

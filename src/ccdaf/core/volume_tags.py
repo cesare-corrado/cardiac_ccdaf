@@ -184,8 +184,12 @@ def band_openings(endo: pv.PolyData, mapping: Optional[Mapping[int, object]],
     for i, name in enumerate(names):
         tags[inside & (near == i)] = own.regions[name]
     # Two openings closer than twice the width meet halfway: keep a
-    # corridor of body between them (see opening_band.keep_apart).
-    keep_apart(tri, tags, own.regions.values(), own.body)
+    # corridor of body between them (see opening_band.keep_apart). The
+    # faces on each opening's rim give way last.
+    rim = np.zeros(endo.n_cells, dtype=bool)
+    for name in names:
+        rim |= np.isin(tri, loops[name]).any(1) & (tags == own.regions[name])
+    keep_apart(tri, tags, own.regions.values(), own.body, protect=rim)
     counts = {name: int(np.sum(tags == own.regions[name])) for name in names}
     endo.cell_data["elemTag"] = tags
     return counts
