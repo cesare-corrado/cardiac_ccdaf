@@ -4514,6 +4514,12 @@ class CCDAF(QtWidgets.QMainWindow):
         QtWidgets.QApplication.restoreOverrideCursor()
         self._replace_volume(result.grid)
         self.statusBar().showMessage(result.summary())
+        if result.warnings:
+            QtWidgets.QMessageBox.warning(
+                self, "Extract chambers",
+                "The chambers are extracted, but the segmentation has a "
+                "defect that later steps trip on:\n\n- "
+                + "\n- ".join(w[0].upper() + w[1:] for w in result.warnings))
 
     def _action_refine_rims(self) -> None:
         """Actions → Refine opening rims…: split long rim edges."""
