@@ -346,6 +346,7 @@ class CCDAF(QtWidgets.QMainWindow):
         # The seeds Start, Undo and Reset act on, by seed type (absent:
         # every seed). Set by Select seeds…
         self._seed_ticks: Dict[str, Tuple[str, ...]] = {}
+        self._guess_worker = None      # Guess RAA, while it runs
         self.selector: Optional[SeedSelector] = None
         self.tagger: Optional[RegionTagger] = None
         self.editor: Optional[ManualEditor] = None
@@ -760,6 +761,7 @@ class CCDAF(QtWidgets.QMainWindow):
         self.seed_widget.save_requested.connect(self._action_save_seeds)
         self.seed_widget.load_requested.connect(self._action_load_seeds)
         self.seed_widget.select_requested.connect(self._action_select_seeds)
+        self.seed_widget.guess_requested.connect(self._action_guess_raa)
         body = self._register_section(v, "seeds", "Seed selection")
         body.addWidget(self.seed_widget)
 
@@ -2773,6 +2775,7 @@ class CCDAF(QtWidgets.QMainWindow):
         mesh_ready = self.loader.mesh is not None
         done = len(sel.seeds) if sel is not None else 0
         total = profile.count
+        self._sync_guess()
 
         # A volume has no surface to pick on that means anything: its
         # boundary is a derived view, and a seed placed there would name a
@@ -3084,6 +3087,91 @@ class CCDAF(QtWidgets.QMainWindow):
         if profile.tags:
             self.tagging_widget.set_seeds_complete(self._tag_ready())
 
+    def _guess_inputs(self):
+        """What Guess RAA runs on: ``(surface, contact)``, or ``(None, why not)``."""
+        mesh = self.loader.mesh
+        if mesh is None or self._volume_mode() or not isinstance(mesh, pv.PolyData):
+            return None, "load a right-atrial surface"
+        if self._guess_worker is not None:
+            return None, "a guess is running"
+        if "elemTag" not in mesh.cell_data:
+            return None, "tag the SVC and IVC first"
+        present = set(np.unique(np.asarray(mesh.cell_data["elemTag"])).tolist())
+        ra = atrial_labels.RA.regions
+        if not {ra["SVC"], ra["IVC"]} <= present:
+            return None, "tag the SVC and IVC first (a band at each is enough)"
+        source = self._endo_session["grid"] if self._on_endocardium() else mesh
+        contact = uac_core.contact_points(source)
+        if ra["CS"] not in present and all(v is None for v in contact.values()):
+            return None, ("nothing tells the septal side: tag the CS, or use an "
+                          "atrium extracted from a four-chamber mesh")
+        return mesh, contact
+
+    def _sync_guess(self) -> None:
+        """Guess RAA: shown for the right-atrial seeds only."""
+        if self._current_profile().type_id != "seed_RA":
+            self.seed_widget.set_guess(False)
+            return
+        mesh, why = self._guess_inputs()
+        self.seed_widget.set_guess(True, mesh is not None,
+                                   "" if mesh is not None else why)
+
+    def _action_guess_raa(self) -> None:
+        """Guess RAA: place the RAA seed where the appendage probably is."""
+        from ccdaf.gui.uac_dialog import RaaGuessWorker
+        mesh, contact = self._guess_inputs()
+        if mesh is None:
+            return
+        P, T, tags = uac_core.inputs(mesh)
+        worker = RaaGuessWorker(P, T, tags, parent=self,
+                                mm=UNITS[guess_unit(mesh)], **contact)
+        self._guess_worker = worker
+        n_points = mesh.n_points
+        worker.status.connect(lambda m: self.statusBar().showMessage(f"Guess RAA: {m}"))
+        worker.done.connect(lambda v: self._on_raa_guessed(v, mesh, n_points))
+        worker.failed.connect(self._on_raa_guess_failed)
+        worker.finished.connect(self._on_raa_guess_finished)
+        self.statusBar().showMessage("Guess RAA: mapping the atrium without "
+                                     "its appendage (about 30 s)…")
+        self._sync_guess()
+        worker.start()
+
+    def _on_raa_guess_finished(self) -> None:
+        self._guess_worker = None
+        self._sync_guess()
+
+    def _on_raa_guess_failed(self, message: str) -> None:
+        QtWidgets.QMessageBox.warning(self, "Guess RAA", message)
+
+    def _on_raa_guessed(self, vertex: int, mesh, n_points: int) -> None:
+        from ccdaf.core.uac.right import GUESS_NOTE
+        # The surface may have changed while the guess ran: then it is stale.
+        if self.loader.mesh is not mesh or mesh.n_points != n_points:
+            self.statusBar().showMessage(
+                "Guess RAA: the surface changed while it ran; nothing placed.")
+            return
+        profile = SEED_PROFILES["seed_RA"]
+        sel = self._selectors.get(profile.type_id)
+        if sel is None:
+            sel = self._new_selector(profile)
+            self._selectors[profile.type_id] = sel
+            if profile.type_id != self._seed_type:
+                sel.hide()
+        if profile.type_id == self._seed_type:
+            self.selector = sel
+        try:
+            sel.place("RAA", vertex, guess=True)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Guess RAA", str(exc))
+            return
+        self._mark_dirty()
+        if profile.type_id == self._seed_type:
+            self._sync_seed_panel()
+            self.seed_widget.set_prompt(GUESS_NOTE)
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
+            self.plotter.render()
+        self.statusBar().showMessage("RAA seed placed by a guess: check it.", 15000)
+
     def _seed_summary(self, profile: SeedProfile, sel: SeedSelector) -> str:
         """The prompt when nothing is being picked: what is placed, what is not."""
         empty = [n for n in profile.order if n not in sel.seeds]
@@ -3197,6 +3285,7 @@ class CCDAF(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.critical(self, "Tagging failed", str(exc))
             return
         self._render_mesh()
+        self._sync_guess()
         self.statusBar().showMessage("Tagging complete — review & correct if needed.")
 
         # Auto-tagging overwrites the mesh — clear any stale undo history.

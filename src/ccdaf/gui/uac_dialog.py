@@ -61,6 +61,30 @@ class UacWorker(QtCore.QThread):
         self.done.emit(result)
 
 
+class RaaGuessWorker(QtCore.QThread):
+    """Run :func:`ccdaf.core.uac.right.guess_raa` off the GUI thread."""
+
+    status = QtCore.pyqtSignal(str)
+    done = QtCore.pyqtSignal(int)           # the vertex
+    failed = QtCore.pyqtSignal(str)
+
+    def __init__(self, points, triangles, tags,
+                 parent: Optional[QtCore.QObject] = None, **kw) -> None:
+        super().__init__(parent)
+        self._args = (points, triangles, tags)
+        self._kw = kw
+
+    def run(self) -> None:                    # noqa: D401 - Qt override
+        from ccdaf.core.uac import right
+        try:
+            vertex = right.guess_raa(*self._args, **self._kw,
+                                     on_status=self.status.emit)
+        except Exception as exc:               # reported, never raised in a thread
+            self.failed.emit(str(exc))
+            return
+        self.done.emit(int(vertex))
+
+
 class UacDialog(QtWidgets.QDialog):
     """The run, its report and the flat-map export, for one surface. Non-modal."""
 

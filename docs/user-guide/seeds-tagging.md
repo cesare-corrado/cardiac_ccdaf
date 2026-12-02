@@ -155,6 +155,44 @@ The CS and the RAA can be left empty (see
 [Seeds left empty](#seeds-left-empty)): a right atrium from a four-chamber
 heart has neither.
 
+### Guess RAA
+
+With **seed_RA** chosen, the seed panel shows **Guess RAA**. It places the
+RAA seed where the appendage probably is, in two steps, because neither
+works alone:
+
+1. ccdaf maps the atrium without its appendage (the
+   [atrial coordinates](uac.md), about 30 s) and takes the point at the
+   appendage's place on the template. That is near the appendage, but
+   often not in it.
+2. Within 35 mm of that point along the wall, away from the openings and
+   the vessels, it takes the point that stands out most: the farthest
+   outward from a heavily smoothed copy of the wall. An appendage is a
+   pouch, so it stands out. Over the whole wall, other bumps win.
+
+The marker reads **RAA (guess)** until you replace it.
+
+It needs the SVC and IVC tagged (the bands of **Tag the endocardium** are
+enough) and something that tells the septal side: a CS tag, or an atrium
+extracted from a four-chamber mesh.
+
+Check the guess. It was measured on the 14 published right atria (CS
+tagged) and on one four-chamber right atrium whose appendage was tagged by
+hand:
+
+**Where the guessed RAA seed landed on 15 right atria**
+
+| Rule | Inside the appendage | Farthest miss |
+|---|---:|---:|
+| Step 1 only (published atria measured with the CS turned into body) | 5 | 21.7 mm |
+| Steps 1 and 2 (what the button does) | 12 | 33.5 mm |
+
+The search distance and the smoothing were chosen on these same atria, so
+expect fewer hits on new ones.
+
+If it is not inside the appendage, tick RAA in **Select seeds…** and press
+**Start** to pick it yourself, or **Reset** to leave the appendage out.
+
 Tagging writes these labels to `elemTag`:
 
 **Right-atrial labels**
