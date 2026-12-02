@@ -15,12 +15,21 @@ Responsibilities
     - DUPLICATE_VID    — vertex id already used by an earlier seed
     - NO_ACTIVE_SLOT   — state machine is already complete
     - OK               — committed; history snapshot pushed
-* Maintain a deepcopy history stack; undo pops the top snapshot and
-  restores the previous full state. reset() clears both seeds and
-  history.
+* Remember the order seeds were placed in; undo removes the most recent
+  one. reset() clears every seed.
 
-The state machine holds only primitive/POD data, so deepcopy snapshots
-are cheap and truly independent of live state.
+Working on some seeds only
+--------------------------
+:meth:`SeedStateMachine.select` names the seeds the user is working on
+(all of them by default). The queue, undo and :meth:`clear` then act on
+those seeds only, and the others stay where they are. Re-picking the
+appendage and one vein of a finished set is: select the two, clear them,
+pick them again. A seed that is cleared and not picked again is simply
+absent; whether the set can be used that way is the caller's decision
+(see :attr:`ccdaf.core.seed_profiles.SeedProfile.optional_names`).
+
+Each seed is stored as its own copy, so the state never shares an array
+with the caller.
 """
 
 from __future__ import annotations
@@ -57,7 +66,9 @@ class SeedStateMachine:
     def __init__(self, order: Sequence[str] = SEED_ORDER) -> None:
         self._order: Tuple[str, ...] = tuple(order)
         self._seeds: Dict[str, Seed] = {}
-        self._history: List[Dict[str, Seed]] = []
+        # Names in the order they were placed: what undo walks back.
+        self._placed: List[str] = []
+        self._selected: Tuple[str, ...] = self._order
 
     # -- queries --------------------------------------------------------
     @property
@@ -75,17 +86,27 @@ class SeedStateMachine:
 
     @property
     def history_depth(self) -> int:
-        return len(self._history)
+        return len(self._placed)
+
+    @property
+    def selected(self) -> Tuple[str, ...]:
+        """The seeds being worked on, in canonical order."""
+        return self._selected
+
+    @property
+    def selection_done(self) -> bool:
+        """Every selected seed is placed: nothing left to pick."""
+        return self.next_name() is None
 
     def next_name(self) -> Optional[str]:
-        for n in self._order:
+        for n in self._selected:
             if n not in self._seeds:
                 return n
         return None
 
     def queue(self) -> List[str]:
-        """Remaining seeds in canonical order — always derived, never stored."""
-        return [n for n in self._order if n not in self._seeds]
+        """Selected seeds still to place, in canonical order: derived, never stored."""
+        return [n for n in self._selected if n not in self._seeds]
 
     def committed_names(self) -> List[str]:
         return [n for n in self._order if n in self._seeds]
@@ -101,29 +122,47 @@ class SeedStateMachine:
             if existing.vertex_id == seed.vertex_id:
                 return CommitResult.DUPLICATE_VID
 
-        self._seeds[seed.name] = seed
-        # Full deepcopy: snapshots must be independent of future mutations
-        # (including any in-place numpy edits to seed.xyz, however unlikely).
-        self._history.append(copy.deepcopy(self._seeds))
+        # A copy: the state must not change when the caller edits its array.
+        self._seeds[seed.name] = copy.deepcopy(seed)
+        self._placed.append(seed.name)
         return CommitResult.OK
 
-    def undo(self) -> Optional[str]:
-        """Pop the top snapshot and restore the preceding state.
+    def select(self, names: Optional[Sequence[str]] = None) -> None:
+        """Work on *names* only (``None``: every seed). Unknown names are ignored."""
+        wanted = set(self._order if names is None else names)
+        self._selected = tuple(n for n in self._order if n in wanted)
 
-        Returns the name of the seed that was removed, or ``None`` if
-        there is nothing to undo.
+    def undo(self) -> Optional[str]:
+        """Remove the most recently placed selected seed.
+
+        Returns its name, or ``None`` if no selected seed is placed.
+        Seeds outside the selection are never touched.
         """
-        if not self._history:
-            return None
-        self._history.pop()
-        prev = copy.deepcopy(self._history[-1]) if self._history else {}
-        removed = [n for n in self._seeds if n not in prev]
-        self._seeds = prev
-        return removed[-1] if removed else None
+        for i in range(len(self._placed) - 1, -1, -1):
+            name = self._placed[i]
+            if name in self._selected:
+                del self._placed[i]
+                self._seeds.pop(name, None)
+                return name
+        return None
+
+    def clear(self, names: Optional[Sequence[str]] = None) -> List[str]:
+        """Remove the seeds *names* (``None``: the selected ones).
+
+        Returns the names that were placed and are now gone.
+        """
+        names = self._selected if names is None else names
+        gone = [n for n in self._order if n in names and n in self._seeds]
+        for n in gone:
+            del self._seeds[n]
+        self._placed = [n for n in self._placed if n not in gone]
+        return gone
 
     def reset(self) -> None:
+        """Remove every seed and select them all again."""
         self._seeds.clear()
-        self._history.clear()
+        self._placed.clear()
+        self._selected = self._order
 
 
 __all__ = [

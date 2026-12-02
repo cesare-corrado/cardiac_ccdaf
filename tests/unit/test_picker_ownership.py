@@ -250,6 +250,7 @@ def _seed_host(*, paused, complete=False, seeds=2):
     sel = MagicMock()
     sel.is_active = False
     sel.is_complete = complete
+    sel.selection_done = complete
     sel.seeds = {f"s{i}": object() for i in range(seeds)}
     sel.next_name.return_value = "RSPV"
     host.selector = sel
@@ -257,7 +258,9 @@ def _seed_host(*, paused, complete=False, seeds=2):
     profile = MagicMock()
     profile.type_id = "pv"
     profile.label = "PV"
+    profile.order = ("LSPV", "LIPV", "RSPV")
     host._current_profile.return_value = profile
+    host._ticks.return_value = profile.order      # every seed ticked
     return host
 
 
