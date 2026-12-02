@@ -44,9 +44,29 @@ atrium. Measured on one four-chamber mesh: each atrium's endocardium is the
 same, face for face, whether it is extracted alone or with the other.
 Extraction takes about 15 seconds instead of 6 when it splits.
 
-When the two atria cannot be labelled together, the split falls back to the
-tags: each BB element goes to the atrium whose own tissue (body and rings)
-is nearer along BB.
+When the two atria cannot be labelled together, or the labelling does not
+find each endocardium, the split falls back to the tags: each BB element
+goes to the atrium whose own tissue (body and rings) is nearer along BB.
+Extraction then warns. This happens when labelling both atria together does
+not find each endocardium, so a wall leaks somewhere. It happened in 10 of
+37 four-chamber hearts, and labelling then failed on the LA extracted alone
+in all 10, and on the RA alone in 6.
+
+**Defects of the segmentation.** Extraction warns about defects that later
+steps trip on. Fix them in the segmentation: ccdaf does not repair them.
+
+**Defects that extraction or labelling reports**
+
+| Defect | When it is said | What goes wrong |
+|---|---|---|
+| Two caps or valves touch on the kept tissue (the IVC cap and the tricuspid valve, say) | after extraction, with the tags and the number of nodes | They leave one hole instead of two. The hole takes one opening's name, so the other gets no band, and the [atrial coordinates](uac.md), which need each opening apart, fail |
+| Shared tissue (BB) split by nearness: both atria together give too few endocardia | after extraction, and again in the labelling error | A wall leaks. Labelling the LA alone failed in 10 of 10 such hearts, the RA alone in 6 |
+| The atrium touches ventricular tissue | in the labelling error, as a place to look | A valve's rim may not go all the way round, so the endocardium and the epicardium stay joined |
+
+In 37 four-chamber hearts, two openings touched in 2 (at 1 to 20 nodes).
+An atrium touched ventricular tissue in 14 (at 1 to 111 nodes); of the 4
+of those labelled, 3 labelled well. That is why the ventricle contact is
+said only when labelling fails.
 
 Where a removed cap or valve met the kept tissue is exactly the rim. Before
 the caps go, each node of those faces gets the cap's tag in a point array,

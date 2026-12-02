@@ -99,6 +99,10 @@ SOURCE_CELLS: str = "sourceCells"
 #: Chambers in the order the dialog lists them.
 CHAMBER_ORDER: Tuple[str, ...] = ("LV", "RV", "LA", "RA")
 
+#: Field data naming the shared tissue an extraction split by nearness
+#: (see :func:`leak_hint`).
+NEAREST_SPLIT_FIELD = "splitByNearness"
+
 #: Arrays that describe the old mesh's boundary and stop being true once
 #: tissue is removed.
 _STALE_POINT_FIELDS: Tuple[str, ...] = ("surfaceLabelMask", "surfaceLabel",
@@ -122,10 +126,15 @@ class Extraction:
     split: Dict[int, Tuple[int, int]] = None
     #: Each kept element's id in the input mesh.
     cell_ids: np.ndarray = None
+    #: Defects of the segmentation that later steps trip on, in words
+    #: (see :func:`merged_openings`).
+    warnings: List[str] = None
 
     def __post_init__(self) -> None:
         if self.split is None:
             self.split = {}
+        if self.warnings is None:
+            self.warnings = []
 
     def summary(self) -> str:
         text = (f"Kept {', '.join(self.chambers)}: tags "
@@ -135,6 +144,8 @@ class Extraction:
         for tag, (kept, dropped) in sorted(self.split.items()):
             text += (f" Shared tag {tag} split: {kept:,} tetrahedra kept, "
                      f"{dropped:,} left to the other chamber.")
+        for warning in self.warnings:
+            text += " Warning: " + warning
         return text
 
 
@@ -188,11 +199,29 @@ def extract_chambers(grid, mapping: Mapping[int, object],
     tets = tetrahedra(grid)
     faces, a, b = _shared_faces(tets)
     split: Dict[int, Tuple[int, int]] = {}
+    warnings: List[str] = []
+    blind: List[int] = []
     shared = [t for t in tissue
               if set(named[t].chambers) - set(chambers)]
     if shared:
         centres = np.asarray(grid.cell_centers().points, dtype=float)
         lining = _lining(grid, named, chambers, shared)
+        blind = [t for t in shared if not _lines_every(t, named, tags, lining)]
+        if blind:
+            # The endocardium of some chamber of the shared tissue was not
+            # found, so the split cannot follow the endocardia: it falls
+            # back to nearness (see _split_shared). The joint labelling found
+            # too few endocardia, so a wall leaks: in 10 of 37 four-chamber
+            # hearts, where extracting the LA alone then failed in 10 and
+            # the RA alone in 6.
+            chambers_of = sorted({c for t in blind for c in named[t].chambers})
+            warnings.append(
+                f"labelling {' and '.join(chambers_of)} together does not give "
+                f"each its endocardium, so a wall leaks somewhere, and the "
+                f"shared tissue ({', '.join(named[t].name for t in blind)}) "
+                f"was split by nearness, not by which endocardium it lines. "
+                f"On 10 four-chamber hearts like this, labelling the LA "
+                f"extracted alone failed on all 10, and the RA alone on 6.")
         for t in shared:
             owner = _split_shared(t, named, tags, a, b, centres, lining)
             mine = tags == t
@@ -246,10 +275,89 @@ def extract_chambers(grid, mapping: Mapping[int, object],
             del sub.point_data[name]
     sub.point_data[OPENING_FIELD] = node_opening[origin]
     sub.point_data[CONTACT_FIELD] = node_contact[origin]
+    if blind:
+        sub.field_data[NEAREST_SPLIT_FIELD] = np.array(
+            [", ".join(named[t].name for t in blind)])
+    elif NEAREST_SPLIT_FIELD in sub.field_data:
+        del sub.field_data[NEAREST_SPLIT_FIELD]
     tag_map.write(sub, named)
     return Extraction(grid=sub, chambers=chambers, tissue_tags=tissue,
                       opening_tags=left, kept=int(keep.sum()),
-                      total=int(len(tags)), split=split, cell_ids=local)
+                      total=int(len(tags)), split=split, cell_ids=local,
+                      warnings=warnings + merged_openings(
+                          tets, tags, keep, named, openings, grid.n_points))
+
+
+def merged_openings(tets: np.ndarray, tags: np.ndarray, keep: np.ndarray,
+                    named: Mapping[int, object], openings: Sequence[int],
+                    n_points: int) -> List[str]:
+    """Pairs of openings that touch on the kept tissue, in words.
+
+    Two caps or valves that share nodes of the tissue leave one hole where
+    there should be two: the IVC cap touching the tricuspid valve, say.
+    The hole then carries one opening's name, so the other gets no band,
+    and the atrial coordinates, which need each opening apart, fail. In
+    37 four-chamber hearts this happened in 2 (at 1 to 20 nodes); the fix
+    belongs in the segmentation.
+    """
+    named = tag_map.normalise(named)
+    tissue = np.zeros(n_points, dtype=bool)
+    tissue[tets[keep].ravel()] = True
+    nodes = {}
+    for t in openings:
+        mask = np.zeros(n_points, dtype=bool)
+        mask[tets[tags == t].ravel()] = True
+        nodes[t] = mask & tissue
+    out = []
+    for i, a in enumerate(openings):
+        for b in openings[i + 1:]:
+            n = int((nodes[a] & nodes[b]).sum())
+            if n:
+                out.append(
+                    f"the {named[a].name} and the {named[b].name} touch at {n} "
+                    f"node(s) of the tissue, so they leave one opening instead "
+                    f"of two; tagging and the atrial coordinates need them "
+                    f"apart. Fix the segmentation there.")
+    return out
+
+
+def leak_hint(dataset, mapping: Mapping[int, object] | None = None) -> str:
+    """Where an extracted atrium touched ventricular tissue, in words, or "".
+
+    When the boundary of an atrium cannot be split into epicardium and
+    endocardium, the wall leaks somewhere: in one four-chamber heart, the
+    right atrium touched the right ventricle's fast endocardial layer next
+    to the valve, so the valve's rim did not go all the way round. Such
+    contact is common and usually harmless (14 of 37 hearts, 1 to 111
+    nodes), so this is only a place to look, given once labelling failed.
+    It also repeats when the extraction split shared tissue by nearness
+    (:data:`NEAREST_SPLIT_FIELD`), which extraction warned about.
+    """
+    dataset = pv.wrap(dataset)
+    split = ""
+    if NEAREST_SPLIT_FIELD in dataset.field_data:
+        split = (f"The shared tissue ({np.asarray(dataset.field_data[NEAREST_SPLIT_FIELD])[0]}) "
+                 f"was split by nearness at extraction: the wall may have a "
+                 f"hole where it was the only layer.")
+    named = tag_map.read(dataset) or tag_map.normalise(mapping)
+    if not named and _SOURCE_TAG_MAP in dataset.field_data:
+        named = tag_map.decode(str(np.asarray(dataset.field_data[_SOURCE_TAG_MAP])[0]))
+    if CONTACT_FIELD not in dataset.point_data or not named:
+        return split
+    ventricle = [t for t, e in named.items() if e.chambers
+                 and set(e.chambers) <= {"LV", "RV"}
+                 and e.role not in (tag_map.CAP, tag_map.VALVE)]
+    contact = np.asarray(dataset.point_data[CONTACT_FIELD]).astype(int)
+    hit = np.isin(contact, ventricle)
+    if not hit.any():
+        return split
+    names = sorted({named[int(t)].name for t in np.unique(contact[hit])})
+    centre = np.asarray(dataset.points, dtype=float)[hit].mean(0)
+    return (f"A likely place: the atrium touches ventricular tissue "
+            f"({', '.join(names)}) at {int(hit.sum())} node(s), around "
+            f"({centre[0]:.4g}, {centre[1]:.4g}, {centre[2]:.4g}). A valve's "
+            f"rim may not go all the way round there."
+            + (f" Also: {split[0].lower()}{split[1:]}" if split else ""))
 
 
 def _contact(tets: np.ndarray, tags: np.ndarray, gone: np.ndarray,
@@ -323,6 +431,14 @@ def _lining(grid, named: tag_map.TagMap, chambers: Sequence[str],
             if np.any(labels.face_labels == key)}
 
 
+def _lines_every(tag: int, named: tag_map.TagMap, tags: np.ndarray,
+                 lining: Mapping[str, np.ndarray] | None) -> bool:
+    """Whether *lining* has tets of *tag* for every chamber of *tag*: the
+    condition for :func:`_split_shared` to follow the endocardia."""
+    return bool(lining) and all(
+        c in lining and np.any(tags[lining[c]] == tag) for c in named[tag].chambers)
+
+
 def _split_shared(tag: int, named: tag_map.TagMap, tags: np.ndarray,
                   a: np.ndarray, b: np.ndarray, centres: np.ndarray,
                   lining: Mapping[str, np.ndarray] | None = None
@@ -347,8 +463,7 @@ def _split_shared(tag: int, named: tag_map.TagMap, tags: np.ndarray,
     graph = sp.coo_matrix((w, (pos[a[inner]], pos[b[inner]])),
                           shape=(len(index),) * 2).tocsr()
     dist = np.full((len(options), len(index)), np.inf)
-    use_lining = bool(lining) and all(
-        c in lining and np.any(tags[lining[c]] == tag) for c in options)
+    use_lining = _lines_every(tag, named, tags, lining)
     for i, c in enumerate(options):
         if use_lining:
             ids = lining[c]

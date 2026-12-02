@@ -331,7 +331,14 @@ def label_atria(dataset, mapping: Optional[Mapping[int, object]] = None,
     area = _areas(surface)
     fa, fb, _shared = _manifold_adjacency(tri, surface.n_points)
     if has_recorded_rims(surface):
-        return _label_from_tags(surface, tri, area, fa, fb, mapping)
+        try:
+            return _label_from_tags(surface, tri, area, fa, fb, mapping)
+        except ValueError as exc:
+            from ccdaf.core.chamber_extract import leak_hint
+            hint = leak_hint(dataset, mapping)
+            if not hint:
+                raise
+            raise ValueError(f"{exc} {hint}") from exc
 
     failures: List[str] = []
     for radius in (options.closing_mm, *options.closing_retry_mm):
