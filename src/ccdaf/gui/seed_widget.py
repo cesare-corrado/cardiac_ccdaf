@@ -29,6 +29,7 @@ class SeedWidget(QtWidgets.QGroupBox):
     save_requested  = QtCore.pyqtSignal()
     load_requested  = QtCore.pyqtSignal()
     select_requested = QtCore.pyqtSignal()
+    guess_requested = QtCore.pyqtSignal()
     type_changed    = QtCore.pyqtSignal(str)
 
     def __init__(self, parent: Optional[QtWidgets.QWidget] = None) -> None:
@@ -61,6 +62,16 @@ class SeedWidget(QtWidgets.QGroupBox):
         self.lbl_selected.setWordWrap(True)
         self.lbl_selected.setVisible(False)
         layout.addWidget(self.lbl_selected)
+
+        self.btn_guess = QtWidgets.QPushButton("Guess RAA")
+        self.btn_guess.setToolTip(
+            "Place the RAA seed where the appendage probably is: the most "
+            "bulging point near the appendage's place on a map made without "
+            "it (about 30 s). Check it: it was inside the appendage on 12 of "
+            "15 atria tested, and up to 34 mm away on the others.")
+        self.btn_guess.clicked.connect(self.guess_requested.emit)
+        self.btn_guess.setVisible(False)
+        layout.addWidget(self.btn_guess)
 
         self.btn_start = QtWidgets.QPushButton("Start seed selection")
         self.btn_start.setToolTip(
@@ -147,6 +158,14 @@ class SeedWidget(QtWidgets.QGroupBox):
         self.lbl_selected.setText(
             "Working on: " + (", ".join(names) if names else "none")
             if partial else "")
+
+    def set_guess(self, visible: bool, enabled: bool = False,
+                  why: str = "") -> None:
+        """Show Guess RAA (right atrium only), active or greyed with *why*."""
+        self.btn_guess.setVisible(visible)
+        self.btn_guess.setEnabled(visible and enabled)
+        base = self.btn_guess.toolTip().split("\n\nNot now:")[0]
+        self.btn_guess.setToolTip(base + (f"\n\nNot now: {why}" if why and not enabled else ""))
 
     def set_start_enabled(self, enabled: bool) -> None:
         self.btn_start.setEnabled(enabled)

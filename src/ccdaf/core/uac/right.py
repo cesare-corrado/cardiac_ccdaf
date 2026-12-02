@@ -100,6 +100,97 @@ def compute(points: np.ndarray, triangles: np.ndarray, tags: np.ndarray,
     return dataclasses.replace(run, alpha=run.beta, beta=run.alpha)
 
 
+#: How far from the map's guess the appendage is looked for, along the
+#: wall (mm), and how close to an opening it may not be.
+GUESS_SEARCH_MM = 35.0
+GUESS_RIM_MM = 5.0
+#: Smoothing passes for the wall the bulge is measured from: enough to
+#: flatten an appendage, so that it stands out.
+GUESS_SMOOTH_ITER = 1000
+
+GUESS_NOTE = ("The RAA seed is a guess: the most bulging point near the "
+              "appendage's place on a map made without it. Check it, and "
+              "re-pick it if it is not inside the appendage.")
+
+
+def bulge(points: np.ndarray, triangles: np.ndarray,
+          n_iter: int = GUESS_SMOOTH_ITER) -> np.ndarray:
+    """How far each point stands out of the wall: its distance outward
+    (away from the middle of the atrium) from a heavily smoothed copy of
+    the surface. An appendage is a pouch, so it stands out most."""
+    P = np.asarray(points, float)
+    m = pv.PolyData(P, np.c_[np.full(len(triangles), 3), triangles].ravel())
+    flat = m.smooth_taubin(n_iter=n_iter, pass_band=0.001, boundary_smoothing=False)
+    flat = flat.compute_normals(point_normals=True, cell_normals=False,
+                                consistent_normals=True, auto_orient_normals=False,
+                                split_vertices=False)
+    n = np.asarray(flat.point_data["Normals"])
+    Q = np.asarray(flat.points)
+    if np.mean(np.sum(n * (Q - Q.mean(0)), axis=1)) < 0:
+        n = -n
+    return np.sum((P - Q) * n, axis=1)
+
+
+def guess_raa(points: np.ndarray, triangles: np.ndarray, tags: np.ndarray,
+              options: Optional[pl.Options] = None, *, septum=None, aorta=None,
+              mm: float = 1.0,
+              on_status: Optional[Callable[[str], None]] = None,
+              should_stop: Optional[Callable[[], bool]] = None) -> int:
+    """A vertex of the surface where the appendage probably is.
+
+    Two steps, because neither works alone:
+
+    1. The atrium is mapped without its appendage (any RAA label becomes
+       body), and the vertex nearest the appendage's place on the template
+       (:data:`template_ra.RAA_C`) is taken. That is near the appendage,
+       but on the 14 published right atria it was inside it on 5 only.
+    2. Within :data:`GUESS_SEARCH_MM` of that vertex along the wall, away
+       from the openings and the vessels, the point that stands out most
+       (:func:`bulge`) is returned. The bulge alone, over the whole wall,
+       finds other bumps.
+
+    On the 14 published right atria plus one four-chamber atrium tagged by
+    hand, the result was inside the appendage on 12 of 15 (against 5 with
+    step 1 alone), and up to 33.5 mm away on the others. The settings were
+    chosen on those atria, so expect fewer on new ones: it is a seed for
+    the user to check (:data:`GUESS_NOTE`).
+
+    *points* are in mesh units, *mm* the size of one in millimetres;
+    *septum* and *aorta* are contact points in mesh units, or None (see
+    :func:`ccdaf.core.uac.contact_points`). Raises
+    :class:`~ccdaf.core.uac.pipeline.UacError` when the atrium cannot be
+    mapped.
+    """
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    from ccdaf.core.uac.mesh_ops import boundary_loops, graph
+    P = np.asarray(points, float) * mm
+    T = np.asarray(triangles)
+    tags = np.asarray(tags).astype(int)
+    scaled = {k: None if v is None else np.asarray(v, float) * mm
+              for k, v in (("septum", septum), ("aorta", aorta))}
+    run = compute(P, T, np.where(tags == tr.RAA, tr.BODY, tags), options, **scaled,
+                  on_status=on_status, should_stop=should_stop)
+    best = int(np.argmin(np.hypot(run.alpha - tr.RAA_C[0], run.beta - tr.RAA_C[1])))
+    # The run's surface is a repaired copy: back to the vertex it came from.
+    start = int(cKDTree(P).query(np.asarray(run.surface.P)[best])[1])
+
+    if on_status is not None:
+        on_status("looking for the pouch near the map's guess")
+    G = graph(P, T)
+    near = dijkstra(G, indices=[start], min_only=True) <= GUESS_SEARCH_MM
+    loops = boundary_loops(T)
+    if loops:
+        rim = np.unique(np.concatenate(loops))
+        near &= dijkstra(G, indices=rim, min_only=True) > GUESS_RIM_MM
+    vessel = np.unique(T[~np.isin(tags, (tr.BODY, tr.RAA))])
+    near[vessel] = False
+    candidates = np.where(near)[0]
+    if not len(candidates):
+        return start
+    return int(candidates[np.argmax(bulge(P, T)[candidates])])
+
+
 def flat_from_values(alpha: np.ndarray, beta: np.ndarray, t: np.ndarray, eps: float = 1e-9):
     """The flat map from the stored right-atrial coordinates; returns what
     :func:`ccdaf.core.uac.pipeline.flat_from_values` returns, with points
@@ -108,4 +199,6 @@ def flat_from_values(alpha: np.ndarray, beta: np.ndarray, t: np.ndarray, eps: fl
     return uv[:, ::-1].copy(), tri, cells, src
 
 
-__all__ = ["RIGHT", "REQUIRED", "atrium_for", "availability", "compute", "flat_from_values"]
+__all__ = ["RIGHT", "REQUIRED", "GUESS_NOTE", "GUESS_SEARCH_MM", "GUESS_RIM_MM",
+           "GUESS_SMOOTH_ITER", "atrium_for", "availability", "compute", "bulge",
+           "guess_raa", "flat_from_values"]

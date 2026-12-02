@@ -75,6 +75,8 @@ class SeedSelector:
         self._label_actor = None
         self._hud_actor = None
         self._warning_actor = None
+        # Seeds placed by a guess, not a click: labelled so until replaced.
+        self._guessed: set = set()
 
     # ------------------------------------------------------------------
     # Public API (unchanged surface)
@@ -119,6 +121,7 @@ class SeedSelector:
         self._active = True
         self._state.select(names)
         for name in self._state.clear():
+            self._guessed.discard(name)
             self._remove_marker(name)
         self._enable_picking()
         self._refresh_hud()
@@ -176,12 +179,14 @@ class SeedSelector:
     def undo_last(self) -> Optional[str]:
         removed = self._state.undo()
         if removed is not None:
+            self._guessed.discard(removed)
             self._remove_marker(removed)
             self._emit_progress()
         return removed
 
     def reset(self) -> None:
         """Remove every seed."""
+        self._guessed.clear()
         self._state.reset()
         self._clear_markers()
         self._emit_progress()
@@ -199,9 +204,39 @@ class SeedSelector:
         self.stop()
         gone = self._state.clear()
         for name in gone:
+            self._guessed.discard(name)
             self._remove_marker(name)
         self._emit_progress()
         return gone
+
+    def place(self, name: str, vertex_id: int, *, guess: bool = False) -> None:
+        """Put seed *name* on vertex *vertex_id*, replacing it if placed.
+
+        Not a click: no order, spacing or vein check. For a seed computed
+        rather than picked; *guess* labels it "(guess)" until the user
+        replaces it. The selection (:meth:`select`) is left as it was.
+        """
+        self.stop()
+        keep = self._state.selected
+        self._state.select([name])
+        self._state.clear([name])
+        self._remove_marker(name)
+        xyz = np.asarray(self.mesh.points[int(vertex_id)], dtype=float)
+        res = self._state.try_commit(Seed(name=name, vertex_id=int(vertex_id), xyz=xyz))
+        self._state.select(keep)
+        if res is not CommitResult.OK:
+            raise ValueError(f"{name}: {res.value}")
+        if guess:
+            self._guessed.add(name)
+        else:
+            self._guessed.discard(name)
+        self._add_marker(self._state.seeds[name])
+        self._emit_progress()
+
+    @property
+    def guessed(self) -> "frozenset[str]":
+        """Seeds placed by a guess and not replaced since."""
+        return frozenset(self._guessed)
 
     # ------------------------------------------------------------------
     @property
@@ -263,6 +298,7 @@ class SeedSelector:
         """
         problems: list = []
         self.stop()
+        self._guessed.clear()
         self._state.reset()
         self._clear_markers()
         for name in self._profile.order:
@@ -341,6 +377,7 @@ class SeedSelector:
             return
 
         seed = self._state.seeds[name]
+        self._guessed.discard(name)
         self._add_marker(seed)
         self._clear_warning()
         self._emit_progress()
@@ -452,7 +489,8 @@ class SeedSelector:
             return
         pts = np.array([np.asarray(s.xyz, dtype=float)
                         for s in self._state.seeds.values()])
-        names = [s.name for s in self._state.seeds.values()]
+        names = [s.name + (" (guess)" if s.name in self._guessed else "")
+                 for s in self._state.seeds.values()]
         self._label_actor = self.plotter.add_point_labels(
             pts, names,
             point_size=1, font_size=14, text_color="white",
