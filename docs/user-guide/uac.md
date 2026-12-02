@@ -192,9 +192,10 @@ Compute UAC runs the right-atrial version of the same method: the same repairs,
 virtual extensions of short vessels, cut, first map and warp to a template,
 with the right atrium's cut and template.
 
-**What it needs:** all five right-atrial labels (RA body 2, SVC 21, IVC 23,
-CS 25, RAA 27), the surface open at the tricuspid valve and at the end of the
-SVC, IVC and CS.
+**What it needs:** the right-atrial labels (RA body 2, SVC 21, IVC 23, and
+CS 25 and RAA 27 when the atrium has them), the surface open at the
+tricuspid valve and at the end of each vessel. Without the CS and the
+appendage, see [Without the CS or the appendage](#without-the-cs-or-the-appendage).
 
 **The two coordinates on the right atrium**
 
@@ -228,6 +229,47 @@ The window, the report, Undo and **Save flat map…** work as for the left
 atrium. A right atrium whose superior vena cava and inferior vena cava are
 labelled the wrong way round is refused: the appendage lies nearer the SVC.
 
+### Without the CS or the appendage
+
+A right atrium cut from a four-chamber mesh usually has no coronary sinus
+(the segmentation has none) and an appendage only if someone tags it. The
+run then leaves the missing structure out of the template: every other
+place stays where it is, and the CS's place is body.
+
+Something must still say which half is septal. In this order:
+
+1. **The appendage**, when tagged: its half is lateral.
+2. **The CS**, when tagged: its half is septal.
+3. **What the atrium touched.** **Actions → Extract chambers…** records,
+   on each node of the right atrium that touched the aorta or left-atrial
+   tissue, that neighbour's tag (`contactTag`, see
+   [File formats](../file-formats.md)). Both lie against the septal wall.
+   Each recorded node votes for the half nearest it, every candidate cut is
+   built, and the cut with the largest mean septal share of the two is
+   taken, when that mean is at least 0.6.
+
+With none of them the run is refused and says what to tag.
+
+Why both markers: on four-chamber meshes the left atrium touches the right
+atrium on the septum and also on the posterior wall between the venae
+cavae, round the roof line, and the aorta's contact sometimes runs onto a
+side line. Measured on 7 cohort right atria, neither alone picked a good
+cut on every one (the aorta's share stayed under 0.8 on two, the left
+atrium's was 0.67 on one); their mean picked a cut on all 7.
+
+**Without the CS and the appendage, measured**
+
+| Test | Result |
+|---|---|
+| 7 four-chamber cohort right atria (volumes, no CS, no appendage) | 0 folded triangles on the endocardium, every ring within 0.003 of its place; 99.5 to 100% of the aorta's contact on the septal half |
+| The 14 distinct published right atria (endocardium and epicardium), the CS and the appendage turned into body and the CS's end closed, the left atrium's contact from the published left atria | 0 folded triangles, every ring within 0.002 of its place; against the same atrium with every label, a median change of 0.001 to 0.009 in alpha and 0.003 to 0.036 in beta, and 0 to 7% of the points on the other half |
+
+Without the CS, the line from the IVC to the valve is the plain shortest
+path; on one published atrium it ran round the other side of where the CS
+would be, and 7% of the wall changed half. Building every candidate cut
+makes the run slower: on two cohort right atria, the endocardium's surface
+UAC took 24 and 33 s, against 14 to 17 s when the first good cut is taken.
+
 ## Volumes
 
 On an atrial volume, **Actions → Compute UAC…** gives α and β through the
@@ -238,6 +280,10 @@ at a time.
 **What it needs:** a volume holding one atrium, with its surfaces labelled
 ([Atrial surfaces](atrial-surfaces.md)) and its regions tagged in the
 tetrahedra ([Tagging the regions of the volume](atrial-surfaces.md#tagging-the-regions-of-the-volume)).
+A right atrium may lack the CS and the appendage when it was extracted from
+a four-chamber mesh with the aorta or the left atrium in it (see
+[Without the CS or the appendage](#without-the-cs-or-the-appendage)); the
+contact is kept through a remesh that keeps the interface.
 For a volume holding both atria, extract each with **Actions → Extract
 chambers…** first.
 

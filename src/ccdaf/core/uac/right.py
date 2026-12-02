@@ -7,6 +7,13 @@ Input: a triangle surface with ``elemTag`` 2 (body), 21 (SVC), 23 (IVC),
 25 (CS) and 27 (RAA), open at the tricuspid valve and at the end of each
 vessel (SVC, IVC, CS). Lengths in millimetres. No landmarks.
 
+The CS and the appendage may be missing (a right atrium from a
+four-chamber mesh): the template then leaves them out
+(:func:`ccdaf.core.uac.template_ra.layout_for`), and the septal side comes
+from the appendage, the CS, or where the atrium touched the aorta or the
+left atrium, whichever is there
+(:mod:`ccdaf.core.uac.cut_ra`).
+
 Output: ``uac_alpha`` from the lateral tricuspid valve (0) over the roof
 between the venae cavae (0.5) to the septal tricuspid valve (1), and
 ``uac_beta`` from the IVC side (0) to the SVC side (1), with every vessel
@@ -27,6 +34,7 @@ to the valve (``beta`` 0 or 1) and the same value on the roof;
 from __future__ import annotations
 
 import dataclasses
+import functools
 from typing import Callable, Optional, Tuple
 
 import numpy as np
@@ -37,7 +45,7 @@ from ccdaf.core.uac import pipeline as pl
 from ccdaf.core.uac import template_ra as tr
 
 TAG = pl.TAG
-REQUIRED = (tr.BODY,) + tr.VESSELS + (tr.RAA,)
+REQUIRED = tr.NEEDED
 
 RIGHT = pl.Atrium(layout=tr.LAYOUT, vessels=tr.VESSELS, sleeve_ratio=tr.SLEEVE_RATIO,
                   check_sides=cut_ra.check_sides, anatomy=cut_ra.anatomy,
@@ -45,8 +53,23 @@ RIGHT = pl.Atrium(layout=tr.LAYOUT, vessels=tr.VESSELS, sleeve_ratio=tr.SLEEVE_R
                   roof_first=False)
 
 
-def availability(dataset) -> Tuple[bool, str]:
-    """Whether right-atrial UAC apply to *dataset*, and if not, why."""
+def atrium_for(tags: np.ndarray, septum=None, aorta=None) -> pl.Atrium:
+    """The run for a right atrium with these labels: the CS and the
+    appendage left out of the template when absent, and the cut told where
+    the atrium touches the left atrium (*septum*) and the aorta (points in
+    mm, or None)."""
+    present = set(np.unique(np.asarray(tags).astype(int)).tolist())
+    if all(L in present for L in tr.OPTIONAL) and septum is None and aorta is None:
+        return RIGHT
+    return dataclasses.replace(
+        RIGHT, layout=tr.layout_for(present), vessels=tr.vessels_for(present),
+        find_cut=functools.partial(cut_ra.find_cut, septum=septum, aorta=aorta))
+
+
+def availability(dataset, contact: bool = False) -> Tuple[bool, str]:
+    """Whether right-atrial UAC apply to *dataset*, and if not, why.
+    *contact*: whether what the atrium touched is recorded (see
+    :mod:`ccdaf.core.uac.cut_ra`)."""
     if dataset is None:
         return False, "Load a mesh first."
     if not isinstance(dataset, pv.PolyData):
@@ -57,17 +80,22 @@ def availability(dataset) -> Tuple[bool, str]:
     missing = [tr.NAMES[L] for L in REQUIRED if L not in present]
     if missing:
         return False, ("Label the right atrium first: missing " + ", ".join(missing)
-                       + f" (body {tr.BODY}, SVC {tr.SVC}, IVC {tr.IVC}, CS {tr.CS}, RAA {tr.RAA}).")
+                       + f" (body {tr.BODY}, SVC {tr.SVC}, IVC {tr.IVC}; CS {tr.CS} and "
+                       f"RAA {tr.RAA} when present).")
+    if not (contact or present & set(tr.OPTIONAL)):
+        return False, cut_ra.NO_SIDE
     return True, ""
 
 
 def compute(points: np.ndarray, triangles: np.ndarray, tags: np.ndarray,
-            options: Optional[pl.Options] = None, *,
+            options: Optional[pl.Options] = None, *, septum=None, aorta=None,
             on_status: Optional[Callable[[str], None]] = None,
             should_stop: Optional[Callable[[], bool]] = None) -> pl.UacRun:
-    """Right-atrial UAC on a labelled surface. Raises
+    """Right-atrial UAC on a labelled surface. *septum* and *aorta*: points
+    (mm) where the atrium touches the left atrium and the aorta, or None.
+    Raises
     :class:`~ccdaf.core.uac.pipeline.UacError`."""
-    run = pl.run_atrium(RIGHT, points, triangles, tags, options, on_status=on_status,
+    run = pl.run_atrium(atrium_for(tags, septum, aorta), points, triangles, tags, options, on_status=on_status,
                         should_stop=should_stop)
     return dataclasses.replace(run, alpha=run.beta, beta=run.alpha)
 
@@ -80,4 +108,4 @@ def flat_from_values(alpha: np.ndarray, beta: np.ndarray, t: np.ndarray, eps: fl
     return uv[:, ::-1].copy(), tri, cells, src
 
 
-__all__ = ["RIGHT", "REQUIRED", "availability", "compute", "flat_from_values"]
+__all__ = ["RIGHT", "REQUIRED", "atrium_for", "availability", "compute", "flat_from_values"]

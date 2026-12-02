@@ -13,7 +13,12 @@ The input
 An atrial volume holding one atrium, whose boundary is labelled (rim,
 epicardium, endocardium: :mod:`ccdaf.core.atrial_surfaces`) and whose
 tetrahedra carry the atrial regions (body, veins, appendage:
-:mod:`ccdaf.core.volume_tags`).
+:mod:`ccdaf.core.volume_tags`). A right atrium may lack the CS and the
+appendage when what it touched is recorded: the nodes it shares with the
+aorta and with left-atrial tissue, from its extraction out of a
+four-chamber mesh
+(:func:`ccdaf.core.chamber_extract.contact_nodes`; see
+:mod:`ccdaf.core.uac.cut_ra`).
 
 The steps
 ---------
@@ -80,6 +85,8 @@ from ccdaf.core.orifice_labels import UNITS, guess_unit
 from ccdaf.core.surface_labels import (
     EPI, LA_ENDO, LABEL_MASK_FIELD, RA_ENDO, face_labels_from_mask,
 )
+from ccdaf.core.chamber_extract import contact_nodes
+from ccdaf.core.uac.cut_ra import NO_SIDE
 from ccdaf.core.uac.flatten import POSTERIOR
 from ccdaf.core.volume_mesh import boundary_surface, is_volume, tetrahedra
 
@@ -143,10 +150,17 @@ def _atrium_of(grid) -> Tuple[str, str]:
     atrium = atria[0]
     own = al.LA if atrium == "LA" else al.RA
     tags = set(np.unique(np.asarray(grid.cell_data["elemTag"]).astype(int)))
-    missing = [n for n, v in own.regions.items() if v not in tags]
+    # A right atrium may lack the CS and the appendage (see
+    # ccdaf.core.uac.cut_ra); something must still say which side is septal.
+    optional = ({"CS", "RAA"} if atrium == "RA" else set())
+    missing = [n for n, v in own.regions.items() if v not in tags and n not in optional]
     if missing:
         return "", (f"The tetrahedra carry no {', '.join(missing)}: tag the "
                     "regions first (Actions > Tag the endocardium…).")
+    if (atrium == "RA" and not {own.regions[n] for n in optional} & tags
+            and not len(contact_nodes(grid, "LA"))
+            and not len(contact_nodes(grid, name="Ao"))):
+        return "", NO_SIDE
     return atrium, ""
 
 
@@ -225,12 +239,17 @@ def compute(grid, epicardium: str = FROM_ENDO, *, options=None,
         surface, np.asarray(grid.point_data[LABEL_MASK_FIELD])[origin])
     endo_key = LA_ENDO if atrium == "LA" else RA_ENDO
 
+    contact = {}
+    if atrium == "RA":
+        for key, v in uac_core.contact_points(grid).items():
+            contact[key] = None if v is None else v * mm
+
     def surface_uac(key, what):
         P, T, tags, vol = _surface(grid, surface, labels, key)
         _status(on_status, f"Surface UAC on the {what}…")
         try:
-            run = uac_core.compute(P * mm, T, tags, options, on_status=on_status,
-                                   should_stop=should_stop)
+            run = uac_core.compute(P * mm, T, tags, options, **contact,
+                                   on_status=on_status, should_stop=should_stop)
         except uac_core.UacError as exc:
             raise VolumeUacError(f"The {what}'s surface UAC failed: {exc}") from None
         return run, *_halves(run, P * mm, vol)

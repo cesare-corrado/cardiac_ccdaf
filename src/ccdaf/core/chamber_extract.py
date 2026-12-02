@@ -46,6 +46,18 @@ of two cohorts, for each atrium alone and for both: the rims leave exactly
 one epicardium and one endocardium per atrium, plus at most three stray
 pieces of 4 faces.
 
+Remembering the neighbours
+--------------------------
+Each node the kept tissue shares with anything left behind but a cap or a
+valve (tissue, a great vessel, a plane) gets, in the node field
+:data:`CONTACT_FIELD`, that neighbour's tag (0 elsewhere; caps and valves
+are openings, recorded above, not neighbours). A node on tissue of
+two tags takes the one with more tetrahedra at the node. The field says
+which wall of an extracted chamber faces which other chamber: the right
+atrium's nodes on the aorta and on left-atrial tissue lie on its septal
+wall, which sides the right atrium when it has no coronary sinus
+(:mod:`ccdaf.core.uac.cut_ra`).
+
 Finding the way back
 --------------------
 Each node and element keeps its id in the source mesh (:data:`SOURCE_POINT`,
@@ -76,6 +88,9 @@ SOURCE_CELL: str = "sourceCell"
 #: Point field: 1 on a node the kept tissue shares with tissue left in the
 #: source mesh (the interface), 0 elsewhere.
 INTERFACE: str = "sourceInterface"
+#: Point field: on an interface node, the tag of what it touches left
+#: behind (caps and valves aside); 0 elsewhere.
+CONTACT_FIELD: str = "contactTag"
 #: Field data: the ids, in the source mesh, of every element extracted.
 #: Kept through a remesh, which renumbers the elements, so that the merge
 #: knows which elements the remeshed tissue replaces.
@@ -87,7 +102,7 @@ CHAMBER_ORDER: Tuple[str, ...] = ("LV", "RV", "LA", "RA")
 #: Arrays that describe the old mesh's boundary and stop being true once
 #: tissue is removed.
 _STALE_POINT_FIELDS: Tuple[str, ...] = ("surfaceLabelMask", "surfaceLabel",
-                                        OPENING_FIELD)
+                                        OPENING_FIELD, CONTACT_FIELD)
 
 
 @dataclass
@@ -195,6 +210,15 @@ def extract_chambers(grid, mapping: Mapping[int, object],
                 node_opening[faces[hit].ravel()] = np.repeat(tags[y[hit]], 3)
         left = sorted({int(v) for v in np.unique(node_opening) if v})
 
+    openings_all = [t for t, e in named.items()
+                    if e.role in (tag_map.CAP, tag_map.VALVE)]
+    node_contact = _contact(tets, tags, ~keep & ~np.isin(tags, openings_all),
+                            grid.n_points)
+    if CONTACT_FIELD in grid.point_data:
+        # Extracted from an extraction: the first mesh's neighbours stay.
+        before = np.asarray(grid.point_data[CONTACT_FIELD]).astype(np.int32)
+        node_contact = np.where(before != 0, before, node_contact)
+
     sub = grid.extract_cells(np.where(keep)[0])
     origin = np.asarray(sub.point_data["vtkOriginalPointIds"], dtype=np.int64)
     del sub.point_data["vtkOriginalPointIds"]
@@ -221,10 +245,52 @@ def extract_chambers(grid, mapping: Mapping[int, object],
         if name in sub.point_data:
             del sub.point_data[name]
     sub.point_data[OPENING_FIELD] = node_opening[origin]
+    sub.point_data[CONTACT_FIELD] = node_contact[origin]
     tag_map.write(sub, named)
     return Extraction(grid=sub, chambers=chambers, tissue_tags=tissue,
                       opening_tags=left, kept=int(keep.sum()),
                       total=int(len(tags)), split=split, cell_ids=local)
+
+
+def _contact(tets: np.ndarray, tags: np.ndarray, gone: np.ndarray,
+             n_points: int) -> np.ndarray:
+    """Per node, the tag of the *gone* tetrahedra at it (the tag with the
+    most of them), 0 where there are none."""
+    out = np.zeros(n_points, dtype=np.int32)
+    if not gone.any():
+        return out
+    nodes = tets[gone].ravel()
+    values = np.repeat(tags[gone], 4)
+    kinds, which = np.unique(values, return_inverse=True)
+    pair, count = np.unique(nodes * len(kinds) + which, return_counts=True)
+    node, kind = pair // len(kinds), pair % len(kinds)
+    # Ascending count, so the tag with the most tetrahedra is written last.
+    order = np.argsort(count, kind="stable")
+    out[node[order]] = kinds[kind[order]]
+    return out
+
+
+#: Field data holding the tag map of the tags a region-tagged volume came
+#: with (``chamber_merge.SOURCE_TAG_MAP``).
+_SOURCE_TAG_MAP: str = "sourceTagMap"
+
+
+def contact_nodes(grid, chamber: str = "", *, name: str = "") -> np.ndarray:
+    """The nodes of an extracted *grid* that touch tissue of *chamber* left
+    behind, or a neighbour called *name* ("Ao"): :data:`CONTACT_FIELD`,
+    read with the mesh's tag map, or, once its regions are tagged, the map
+    of the tags it came with. Empty when the mesh has no such record."""
+    grid = pv.wrap(grid)
+    named = tag_map.read(grid)
+    if not named and _SOURCE_TAG_MAP in grid.field_data:
+        # Region tagging replaced the tags and kept the old map beside them.
+        named = tag_map.decode(str(np.asarray(grid.field_data[_SOURCE_TAG_MAP])[0]))
+    if CONTACT_FIELD not in grid.point_data or not named:
+        return np.zeros(0, dtype=np.int64)
+    contact = np.asarray(grid.point_data[CONTACT_FIELD]).astype(int)
+    wanted = (tag_map.tags_meaning(named, name) if name
+              else tag_map.tags_of(named, chamber))
+    return np.where(np.isin(contact, wanted))[0]
 
 
 def _lining(grid, named: tag_map.TagMap, chambers: Sequence[str],
@@ -301,6 +367,6 @@ def _split_shared(tag: int, named: tag_map.TagMap, tags: np.ndarray,
     return out
 
 
-__all__ = ["OPENING_FIELD", "SOURCE_POINT", "SOURCE_CELL", "INTERFACE",
+__all__ = ["CONTACT_FIELD", "contact_nodes", "OPENING_FIELD", "SOURCE_POINT", "SOURCE_CELL", "INTERFACE",
            "SOURCE_CELLS", "CHAMBER_ORDER", "Extraction",
            "available_chambers", "extract_chambers"]

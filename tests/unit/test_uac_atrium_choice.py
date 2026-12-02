@@ -28,9 +28,11 @@ def test_a_right_atrium_is_offered_and_both_are_refused():
     assert uac.availability(m) == (True, "")
     tag = np.asarray(m.cell_data["elemTag"]).copy()
     m2 = m.copy()
-    m2.cell_data["elemTag"] = np.where(tag == 25, 2, tag)     # no CS
+    m2.cell_data["elemTag"] = np.where(tag == 25, 2, tag)     # no CS: the RAA sides it
+    assert uac.availability(m2) == (True, "")
+    m2.cell_data["elemTag"] = np.where(tag == 21, 2, tag)     # no SVC
     ok, why = uac.availability(m2)
-    assert not ok and "CS" in why and "body 2" in why
+    assert not ok and "SVC" in why and "body 2" in why
     both = m.copy()
     tag[:3] = 11
     both.cell_data["elemTag"] = tag

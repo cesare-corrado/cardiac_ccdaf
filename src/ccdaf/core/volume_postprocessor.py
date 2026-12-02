@@ -97,7 +97,7 @@ import pyvista as pv
 
 from ccdaf.core import tag_map
 from ccdaf.core.chamber_extract import (
-    INTERFACE, OPENING_FIELD, SOURCE_CELL, SOURCE_CELLS, SOURCE_POINT,
+    CONTACT_FIELD, INTERFACE, OPENING_FIELD, SOURCE_CELL, SOURCE_CELLS, SOURCE_POINT,
 )
 from ccdaf.core.field_transfer import transfer_volume_fields
 from ccdaf.core.volume_mesh import (
@@ -115,7 +115,8 @@ _KEPT_FIELD_DATA = (SOURCE_CELLS, tag_map.FIELD, "sourceTagMap")
 
 #: Point fields carried between coincident nodes only, with the value a
 #: new node takes.
-_ID_POINT_FIELDS = {SOURCE_POINT: -1, INTERFACE: 0, OPENING_FIELD: 0}
+_ID_POINT_FIELDS = {SOURCE_POINT: -1, INTERFACE: 0, OPENING_FIELD: 0,
+                    CONTACT_FIELD: 0}
 
 #: Boundary tolerance, as a fraction of the element size, used when the
 #: caller adapts the boundary without naming one.

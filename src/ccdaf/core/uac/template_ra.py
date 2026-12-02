@@ -35,9 +35,18 @@ two in the first.
 
 Labels (``elemTag``): body 2, SVC 21, IVC 23, CS 25, RAA 27. The tricuspid
 valve is an open boundary.
+
+Without the CS or the appendage
+-------------------------------
+A right atrium cut from a four-chamber mesh often has neither: the
+segmentation gives no CS, and the appendage is body unless someone tags it.
+:func:`layout_for` then leaves the missing ring out of the square; every
+other place stays where it is, so a map with and one without the CS share
+the same frame (the CS's place is body).
 """
 from __future__ import annotations
 
+import dataclasses
 from typing import Dict, Tuple
 
 from ccdaf.core.uac import template as la
@@ -96,6 +105,30 @@ LAYOUT = Layout(
     exact_cut=True,
 )
 
-__all__ = ["BODY", "SVC", "IVC", "CS", "RAA", "VESSELS", "NAMES", "CAVA_ALONG", "CAVA_ACROSS",
+#: The labels a right atrium cannot do without.
+NEEDED: Tuple[int, ...] = (BODY, SVC, IVC)
+#: The labels it may lack (see :func:`layout_for`).
+OPTIONAL: Tuple[int, ...] = (CS, RAA)
+
+
+def layout_for(present) -> Layout:
+    """The template for a right atrium holding the labels *present*: the CS
+    and the appendage are left out when absent."""
+    present = set(int(v) for v in present)
+    if all(L in present for L in OPTIONAL):
+        return LAYOUT
+    return dataclasses.replace(
+        LAYOUT,
+        closed={L: c for L, c in LAYOUT.closed.items() if L in present},
+        ends={L: e for L, e in LAYOUT.ends.items() if L in present})
+
+
+def vessels_for(present) -> Tuple[int, ...]:
+    """The open vessels among *present*, in :data:`VESSELS` order."""
+    present = set(int(v) for v in present)
+    return tuple(L for L in VESSELS if L in present)
+
+
+__all__ = ["NEEDED", "OPTIONAL", "layout_for", "vessels_for", "BODY", "SVC", "IVC", "CS", "RAA", "VESSELS", "NAMES", "CAVA_ALONG", "CAVA_ACROSS",
            "SVC_C", "IVC_C", "CAVA_END_R", "SVC_END_C", "IVC_END_C", "CS_C", "CS_R", "CS_END_R",
            "RAA_C", "RAA_R_ALPHA", "RAA_R_BETA", "SLEEVE_RATIO", "LAYOUT"]

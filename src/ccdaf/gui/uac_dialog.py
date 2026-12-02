@@ -40,9 +40,10 @@ class UacWorker(QtCore.QThread):
     failed = QtCore.pyqtSignal(str)
 
     def __init__(self, points, triangles, tags,
-                 parent: Optional[QtCore.QObject] = None) -> None:
+                 parent: Optional[QtCore.QObject] = None, *, contact=None) -> None:
         super().__init__(parent)
         self._args = (points, triangles, tags)
+        self._contact = contact or {}
         self._stop = threading.Event()
 
     def stop(self) -> None:
@@ -51,7 +52,8 @@ class UacWorker(QtCore.QThread):
 
     def run(self) -> None:                    # noqa: D401 - Qt override
         try:
-            result = uac.compute(*self._args, on_status=self.status.emit,
+            result = uac.compute(*self._args, **self._contact,
+                                 on_status=self.status.emit,
                                  should_stop=self._stop.is_set)
         except Exception as exc:               # reported, never raised in a thread
             self.failed.emit(str(exc))
@@ -72,6 +74,7 @@ class UacDialog(QtWidgets.QDialog):
         self._mesh = mesh
         self._before = None                    # the surface before the last run
         self._inputs = uac.inputs(mesh)
+        self._contact = uac.contact_points(mesh)
         self._digest = digest(*self._inputs)
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -147,11 +150,17 @@ class UacDialog(QtWidgets.QDialog):
     def inputs(self):
         return self._inputs
 
+    def contact(self):
+        """Where the surface touched the left atrium and the aorta
+        (:func:`ccdaf.core.uac.contact_points`)."""
+        return self._contact
+
     def adopt(self, mesh, before=None) -> None:
         """Follow the surface the application now shows. ``before``: the
         surface it replaced, which Undo puts back (``None`` keeps none)."""
         self._mesh = mesh
         self._inputs = uac.inputs(mesh)
+        self._contact = uac.contact_points(mesh)
         self._digest = digest(*self._inputs)
         self._before = before
         self.replace_note.setVisible(self.has_uac(mesh))
