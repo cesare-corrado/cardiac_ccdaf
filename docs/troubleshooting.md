@@ -56,8 +56,8 @@ mouse.
 Nothing is lost when this happens. Seed selection is *paused*, not reset:
 clicking **Start seed selection** again carries on from the seeds you had,
 at the next one in the order — the status bar names it. (Starting over is what
-**Reset seeds** is for; after a reset, **Start** begins from the first seed as
-usual.) A pending triangle selection survives too, and tags are untouched.
+**Reset seeds** is for; after a reset, **Start** picks the ticked seeds
+again, from the first of them.) A pending triangle selection survives too, and tags are untouched.
 
 Only a **contour in progress is abandoned**, since the clip needs its picks
 to mean anything; restart it with **Start**.

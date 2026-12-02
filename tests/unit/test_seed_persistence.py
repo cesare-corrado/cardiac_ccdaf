@@ -173,7 +173,7 @@ def test_saved_seeds_reload_onto_a_refined_mesh(tmp_path):
         assert np.linalg.norm(seed.xyz - np.asarray(POSITIONS[name])) < 1.0
 
 
-def test_apply_stops_at_the_first_missing_seed():
+def test_apply_skips_a_missing_seed_and_places_the_rest():
     mesh = make_mesh()
     done: list = []
     sel = _selector(mesh, done)
@@ -182,6 +182,6 @@ def test_apply_stops_at_the_first_missing_seed():
     assert problems == ["RSPV: not in the file"]
     assert not sel.is_complete
     assert done == []
-    # LSPV and LIPV landed before the failure; the queue resumes at RSPV.
-    assert set(sel.seeds) == {"LSPV", "LIPV"}
+    # Every seed the file has is placed; picking resumes at RSPV.
+    assert set(sel.seeds) == set(SEED_ORDER) - {"RSPV"}
     assert sel.next_name() == "RSPV"

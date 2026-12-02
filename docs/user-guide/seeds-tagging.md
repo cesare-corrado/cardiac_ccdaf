@@ -72,15 +72,44 @@ prompt shows which seed is next. Each pick:
 
 Controls:
 
-- **Undo** removes the last seed so you can re-pick it.
-- **Reset** clears all seeds — the way to start the set over.
-- **Start seed selection** normally begins a fresh set. The exception is when
+- **Select seeds…** opens a list of the seeds, each with a checkbox. All are
+  ticked at first. **Start**, **Undo** and **Reset** act on the ticked seeds
+  only, and the others stay where they are. To re-pick the LAA and the LIPV
+  of a finished set, tick those two and press **Start**. When not every seed
+  is ticked, the panel shows the ones you are working on.
+- **Undo** removes the last ticked seed placed, so you can re-pick it.
+- **Reset** removes the ticked seeds. It does not start picking again: a
+  seed left empty is a choice (see [Seeds left empty](#seeds-left-empty)),
+  and **Start** is the way to pick it again. With every seed ticked, Reset
+  clears the whole set.
+- **Start seed selection** asks for the ticked seeds, in order. With every
+  seed ticked it begins a fresh set. The exception is when
   another tool interrupted this one (see
   [Troubleshooting](../troubleshooting.md#a-tool-switched-itself-off-when-i-started-another-one)):
   then it resumes where it stopped, keeping the seeds already placed.
 - **Save seeds… / Load seeds…** — seeds are stored as names + coordinates (no
   vertex ids), so they reload onto a clipped or refined mesh, each snapped to
-  the current surface by nearest point.
+  the current surface by nearest point. A set with seeds left empty saves
+  too; on load, a seed missing from the file is reported only if tagging
+  needs it.
+
+### Seeds left empty
+
+**Run tagging** decides what to do with each region from its seed:
+
+**What Run tagging does with a region, by the state of its seed**
+
+| Seed | Region |
+|---|---|
+| Placed | Grown from the seed |
+| Empty, not ticked, region already on the mesh (a band at an opening, say) | Kept as it is |
+| Empty, and the atrium can do without the region (CS, RAA) | Absent: its area stays in the body |
+| Empty otherwise | Tagging stops and names the seed |
+
+So, on a right atrium, tick the RAA and press **Reset** to leave the
+appendage out; the [atrial coordinates](uac.md) run without it. The left
+atrium has no seed that can be left empty yet: an LA without its appendage
+is untested.
 
 <figure markdown="span">
   ![Placing seeds on the surface](../assets/screenshots/seeds.png)
@@ -121,6 +150,10 @@ Choose **seed_RA** and place five seeds, **in order**:
 | 3 | CS  | Coronary sinus (inside it) |
 | 4 | RAA | Right atrial appendage (inside it) |
 | 5 | TV  | Tricuspid valve (centre); used for clipping, not tagged |
+
+The CS and the RAA can be left empty (see
+[Seeds left empty](#seeds-left-empty)): a right atrium from a four-chamber
+heart has neither.
 
 Tagging writes these labels to `elemTag`:
 

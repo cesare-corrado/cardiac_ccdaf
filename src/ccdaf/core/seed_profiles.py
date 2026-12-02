@@ -97,6 +97,12 @@ class SeedProfile:
         Points to which the pulmonary-vein anatomical prior applies.
     no_tag_names
         Points excluded from the region-tagging seed map (e.g. MV).
+    optional_names
+        Tagged regions the atrium can do without. Left empty, such a seed
+        means the region is absent, and tagging leaves its area in the
+        body. Every other tagged seed must be placed, unless its region
+        is already on the mesh (a band at an opening), which tagging then
+        keeps.
     tags
         Whether completing this set enables region tagging.
     radius_names
@@ -122,6 +128,7 @@ class SeedProfile:
     colors: Dict[str, str]
     pv_names: FrozenSet[str] = field(default_factory=frozenset)
     no_tag_names: FrozenSet[str] = field(default_factory=frozenset)
+    optional_names: FrozenSet[str] = field(default_factory=frozenset)
     tags: bool = False
     radius_names: Tuple[str, ...] = ()
     label_values: Tuple[int, ...] = ()
@@ -222,6 +229,9 @@ SEED_RA_PROFILE = SeedProfile(
     # The tubular vessels get the same snap-inside prior as the veins.
     pv_names=frozenset(("SVC", "IVC", "CS")),
     no_tag_names=frozenset(("TV",)),
+    # The atrial coordinates run without either (a four-chamber right
+    # atrium has neither tag): see ccdaf.core.uac.template_ra.OPTIONAL.
+    optional_names=frozenset(("CS", "RAA")),
     tags=True,
     radius_names=("SVC", "IVC", "CS", "RAA"),
     label_values=RA_LABEL_VALUES,

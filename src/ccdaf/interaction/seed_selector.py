@@ -109,13 +109,17 @@ class SeedSelector:
             left_clicking=True,
         )
 
-    def start(self) -> None:
-        """Begin seed selection from a clean slate — wipes any existing seeds."""
+    def start(self, names=None) -> None:
+        """Pick the seeds *names* again (``None``: every seed, from a clean slate).
+
+        The named seeds are removed and asked for in order; the others stay
+        where they are."""
         if self._active:
             return
         self._active = True
-        self._state.reset()
-        self._clear_markers()
+        self._state.select(names)
+        for name in self._state.clear():
+            self._remove_marker(name)
         self._enable_picking()
         self._refresh_hud()
         self._emit_progress()
@@ -177,9 +181,27 @@ class SeedSelector:
         return removed
 
     def reset(self) -> None:
+        """Remove every seed."""
         self._state.reset()
         self._clear_markers()
         self._emit_progress()
+
+    def select(self, names=None) -> None:
+        """Work on *names* only (``None``: every seed): see :meth:`start`."""
+        self._state.select(names)
+        self._emit_progress()
+
+    def clear_selected(self) -> "list[str]":
+        """Remove the selected seeds; the others stay. Returns the names removed.
+
+        Picking stops: an empty seed is a choice (the region is absent),
+        not a gap to fill."""
+        self.stop()
+        gone = self._state.clear()
+        for name in gone:
+            self._remove_marker(name)
+        self._emit_progress()
+        return gone
 
     # ------------------------------------------------------------------
     @property
@@ -189,6 +211,15 @@ class SeedSelector:
     @property
     def is_complete(self) -> bool:
         return self._state.is_complete
+
+    @property
+    def selection_done(self) -> bool:
+        """Every selected seed is placed."""
+        return self._state.selection_done
+
+    @property
+    def selected(self):
+        return self._state.selected
 
     @property
     def is_active(self) -> bool:
@@ -221,12 +252,14 @@ class SeedSelector:
         Each coordinate is snapped to the current surface by nearest
         point — a saved seed carries no vertex id worth trusting across a
         clip or a refinement — and then walks the same gauntlet as a
-        click: duplicate spacing, PV prior, state-machine order. Stops at
-        the first seed that is missing or rejected, leaving the earlier
-        ones placed and the selection resumable from there.
+        click: duplicate spacing, PV prior, state-machine order. A seed
+        not in the file is skipped; that is a problem only for a seed the
+        atrium cannot do without. A rejected seed stops the load there,
+        leaving the earlier ones placed and the selection resumable.
 
-        Returns one message per seed that could not be placed; empty
-        means the selection completed and ``on_complete`` fired.
+        Returns one message per seed that could not be placed. Empty means
+        every seed the file has is placed; ``on_complete`` fires when that
+        is every seed of the set.
         """
         problems: list = []
         self.stop()
@@ -234,8 +267,9 @@ class SeedSelector:
         self._clear_markers()
         for name in self._profile.order:
             if name not in positions:
-                problems.append(f"{name}: not in the file")
-                break
+                if name not in self._profile.optional_names:
+                    problems.append(f"{name}: not in the file")
+                continue
             try:
                 snap = self._geom.snap(np.asarray(positions[name], dtype=float))
             except GeometryError as exc:
@@ -250,9 +284,11 @@ class SeedSelector:
                 if not ok:
                     problems.append(f"{name}: {reason}")
                     break
+            self._state.select([name])
             res = self._state.try_commit(
                 Seed(name=name, vertex_id=snap.vertex_id, xyz=snap.xyz),
             )
+            self._state.select()
             if res is not CommitResult.OK:
                 problems.append(f"{name}: {res.value}")
                 break
@@ -268,7 +304,7 @@ class SeedSelector:
     def _on_pick(self, picked_point, *args, **kwargs) -> None:
         if not self._active or picked_point is None:
             return
-        if self._state.is_complete:
+        if self._state.selection_done:
             return
 
         # ``picked_point`` is already the front-most *visible* surface hit
@@ -309,7 +345,7 @@ class SeedSelector:
         self._clear_warning()
         self._emit_progress()
 
-        if self._state.is_complete:
+        if self._state.selection_done:
             self._active = False
             try:
                 self.plotter.disable_picking()
@@ -328,8 +364,10 @@ class SeedSelector:
             pass
         self._hud_actor = None
 
-        nxt = self._state.next_name()
+        nxt = self._state.next_name() if self._active else None
         if nxt is None:
+            if not self._active and not self._state.is_complete:
+                return      # nothing being picked: no prompt to show
             text, color = "All seeds collected.", "white"
         else:
             text = (f"[{len(self._state.seeds)}/{len(self._profile.order)}]  "

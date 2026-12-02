@@ -63,8 +63,8 @@ def test_history_deepcopy_isolation():
     xyz = np.array([1.0, 2.0, 3.0])
     assert sm.try_commit(Seed("LSPV", 7, xyz)) is CommitResult.OK
     xyz[0] = 999.0
-    snap = sm._history[-1]["LSPV"].xyz
-    assert snap[0] == 1.0, "history snapshot must be deep-copied"
+    snap = sm.seeds["LSPV"].xyz
+    assert snap[0] == 1.0, "a placed seed must be stored as its own copy"
 
 
 def test_undo_restores_prior_state():

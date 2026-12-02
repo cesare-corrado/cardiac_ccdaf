@@ -198,6 +198,8 @@ class RegionTagger:
         seeds: Mapping[str, int | Sequence[float]],
         atrium: Optional[al.Atrium] = None,
         sources: Optional[Mapping[str, Sequence[int]]] = None,
+        keep: Sequence[str] = (),
+        absent: Sequence[str] = (),
     ) -> np.ndarray:
         """Segment the mesh and write labels into ``mesh.cell_data['elemTag']``.
 
@@ -215,6 +217,14 @@ class RegionTagger:
             circumference from the cut edge, the wavefront rings are the
             vein's own cross-sections (what the ostium detector reads), and
             the next vein's edge belongs to that vein from the start.
+        keep
+            Regions with no seed whose cells already on the mesh stay as
+            they are: a band tagged at an opening, say. They win over a
+            grown region where the two meet.
+        absent
+            Regions with no seed that the atrium does without (the CS or
+            the appendage of a right atrium). Their area stays in the body.
+            Every region needs a seed, or a place in *keep* or *absent*.
 
         Returns
         -------
@@ -228,15 +238,25 @@ class RegionTagger:
         self._sources = {k: np.asarray(v, dtype=np.int64)
                          for k, v in (sources or {}).items() if len(v)}
 
-        seed_vertices = self._resolve_seeds(seeds)
+        before = (np.asarray(self.mesh.cell_data["elemTag"]).copy()
+                  if "elemTag" in self.mesh.cell_data
+                  and len(self.mesh.cell_data["elemTag"]) == self.mesh.n_cells
+                  else None)
+        seed_vertices = self._resolve_seeds(seeds, excused=(*keep, *absent))
 
-        # Per-seed geodesic distances with truncation (leakage guard #1).
-        dist_stack, radius_per_seed, name_order = self._multi_source_dijkstra(
-            seed_vertices
-        )
-
-        # Vertex-level Voronoi (within caps).
-        vertex_label = self._vertex_voronoi(dist_stack, radius_per_seed, name_order)
+        if seed_vertices:
+            # Per-seed geodesic distances with truncation (leakage guard #1).
+            dist_stack, radius_per_seed, name_order = self._multi_source_dijkstra(
+                seed_vertices
+            )
+            # Vertex-level Voronoi (within caps).
+            vertex_label = self._vertex_voronoi(dist_stack, radius_per_seed,
+                                                name_order)
+        else:
+            # Nothing to grow: every region is kept or absent.
+            name_order = []
+            vertex_label = np.full(self._points.shape[0], UNASSIGNED,
+                                   dtype=np.int32)
 
         # Lift to triangles with majority-vote rule (leakage guard #2).
         tri_label = self._triangles_from_vertices(vertex_label)
@@ -267,6 +287,12 @@ class RegionTagger:
         elem_tag = np.full(self.mesh.n_cells, self.atrium.body, dtype=np.int32)
         assigned = tri_label != UNASSIGNED
         elem_tag[assigned] = tri_label[assigned]
+        if before is not None:
+            for name in keep:
+                if name in seed_vertices or name not in self.atrium.regions:
+                    continue
+                held = before == self.atrium.regions[name]
+                elem_tag[held] = self.atrium.regions[name]
         self.mesh.cell_data["elemTag"] = elem_tag
         return elem_tag
 
@@ -361,8 +387,11 @@ class RegionTagger:
     def _resolve_seeds(
         self,
         seeds: Mapping[str, int | Sequence[float]],
+        excused: Sequence[str] = (),
     ) -> Dict[str, int]:
-        """Normalize seeds to vertex indices; ignore non-segmentation seeds."""
+        """Normalize seeds to vertex indices; ignore non-segmentation seeds.
+
+        A region in *excused* may have no seed (kept or absent)."""
         out: Dict[str, int] = {}
         for name, seed in seeds.items():
             if name not in self.atrium.regions:
@@ -377,7 +406,7 @@ class RegionTagger:
                 idx = int(np.argmin(np.sum((self._points - p) ** 2, axis=1)))
             out[name] = idx
 
-        missing = set(self.atrium.regions) - set(out)
+        missing = set(self.atrium.regions) - set(out) - set(excused)
         if missing:
             raise ValueError(f"missing required seeds: {sorted(missing)}")
         return out

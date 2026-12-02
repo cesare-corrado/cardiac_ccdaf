@@ -8,10 +8,15 @@ Tagging, Manual correction and Clipping all follow whatever it shows,
 each offering only what that seed type defines. A type with no points of
 its own is a signpost — it says what the mesh is and leaves every tool
 that acts on seeds switched off.
+
+**Select seeds…** chooses the seeds to work on (all of them by default).
+Start, Undo and Reset then act on those only, and the others stay where
+they are: tick the appendage and one vein to re-pick just those two, or
+tick a seed and press Reset to leave its region out.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 from PyQt5 import QtCore, QtWidgets
 
@@ -23,6 +28,7 @@ class SeedWidget(QtWidgets.QGroupBox):
     reset_requested = QtCore.pyqtSignal()
     save_requested  = QtCore.pyqtSignal()
     load_requested  = QtCore.pyqtSignal()
+    select_requested = QtCore.pyqtSignal()
     type_changed    = QtCore.pyqtSignal(str)
 
     def __init__(self, parent: Optional[QtWidgets.QWidget] = None) -> None:
@@ -42,10 +48,24 @@ class SeedWidget(QtWidgets.QGroupBox):
         type_row.addWidget(self.combo_type, 1)
         layout.addLayout(type_row)
 
+        self.btn_select = QtWidgets.QPushButton("Select seeds…")
+        self.btn_select.setToolTip(
+            "Choose the seeds to work on. Start, Undo and Reset act on the "
+            "ticked seeds only; the others stay where they are."
+        )
+        self.btn_select.clicked.connect(self.select_requested.emit)
+        self.btn_select.setEnabled(False)
+        layout.addWidget(self.btn_select)
+
+        self.lbl_selected = QtWidgets.QLabel("")
+        self.lbl_selected.setWordWrap(True)
+        self.lbl_selected.setVisible(False)
+        layout.addWidget(self.lbl_selected)
+
         self.btn_start = QtWidgets.QPushButton("Start seed selection")
         self.btn_start.setToolTip(
-            "Begin picking this seed type's points, in order, by clicking on "
-            "the surface."
+            "Pick the ticked seeds again, in order, by clicking on the "
+            "surface. Seeds not ticked stay where they are."
         )
         self.btn_start.clicked.connect(self.start_requested.emit)
         self.btn_start.setEnabled(False)
@@ -53,12 +73,15 @@ class SeedWidget(QtWidgets.QGroupBox):
 
         row = QtWidgets.QHBoxLayout()
         self.btn_undo = QtWidgets.QPushButton("Undo")
-        self.btn_undo.setToolTip("Remove the last placed seed so you can re-pick it.")
+        self.btn_undo.setToolTip(
+            "Remove the last placed ticked seed so you can re-pick it.")
         self.btn_undo.clicked.connect(self.undo_requested.emit)
         self.btn_undo.setEnabled(False)
         row.addWidget(self.btn_undo)
         self.btn_reset = QtWidgets.QPushButton("Reset")
-        self.btn_reset.setToolTip("Clear all placed seeds and start the selection over.")
+        self.btn_reset.setToolTip(
+            "Remove the ticked seeds. A seed left empty that the atrium can "
+            "do without (CS, RAA) means its region is absent.")
         self.btn_reset.clicked.connect(self.reset_requested.emit)
         self.btn_reset.setEnabled(False)
         row.addWidget(self.btn_reset)
@@ -114,6 +137,17 @@ class SeedWidget(QtWidgets.QGroupBox):
         if type_id is not None:
             self.type_changed.emit(str(type_id))
 
+    def set_select_enabled(self, enabled: bool) -> None:
+        self.btn_select.setEnabled(enabled)
+
+    def set_selected(self, names: Sequence[str], every: Sequence[str]) -> None:
+        """Say which seeds Start, Undo and Reset act on, when not all of them."""
+        partial = bool(every) and tuple(names) != tuple(every)
+        self.lbl_selected.setVisible(partial)
+        self.lbl_selected.setText(
+            "Working on: " + (", ".join(names) if names else "none")
+            if partial else "")
+
     def set_start_enabled(self, enabled: bool) -> None:
         self.btn_start.setEnabled(enabled)
 
@@ -136,4 +170,47 @@ class SeedWidget(QtWidgets.QGroupBox):
         self.lbl_progress.setText(text)
 
 
-__all__ = ["SeedWidget"]
+class SeedSelectDialog(QtWidgets.QDialog):
+    """A checkbox per seed: the ones Start, Undo and Reset act on.
+
+    *required* names are marked, so the user sees which seeds tagging
+    cannot do without; ticking is allowed for every seed.
+    """
+
+    def __init__(self, names: Sequence[str], ticked: Iterable[str],
+                 optional: Iterable[str] = (),
+                 parent: Optional[QtWidgets.QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Select seeds")
+        ticked, optional = set(ticked), set(optional)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel(
+            "Start, Undo and Reset act on the ticked seeds only."))
+        self._boxes = {}
+        for name in names:
+            box = QtWidgets.QCheckBox(
+                name + ("  (can be left empty)" if name in optional else ""))
+            box.setChecked(name in ticked)
+            self._boxes[name] = box
+            layout.addWidget(box)
+        row = QtWidgets.QHBoxLayout()
+        for text, state in (("All", True), ("None", False)):
+            btn = QtWidgets.QPushButton(text)
+            btn.clicked.connect(lambda _=False, v=state: self._set_all(v))
+            row.addWidget(btn)
+        layout.addLayout(row)
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _set_all(self, value: bool) -> None:
+        for box in self._boxes.values():
+            box.setChecked(value)
+
+    def ticked(self) -> Tuple[str, ...]:
+        return tuple(n for n, b in self._boxes.items() if b.isChecked())
+
+
+__all__ = ["SeedWidget", "SeedSelectDialog"]

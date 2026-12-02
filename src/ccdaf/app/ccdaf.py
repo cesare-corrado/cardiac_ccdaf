@@ -81,7 +81,7 @@ from ccdaf.gui import help_dialogs
 from ccdaf import __version__
 from ccdaf.gui.segmentation_widget import SegmentationWidget
 from ccdaf.gui.mesh_info_widget import MeshInfoWidget
-from ccdaf.gui.seed_widget import SeedWidget
+from ccdaf.gui.seed_widget import SeedSelectDialog, SeedWidget
 from ccdaf.gui.tagging_widget import TaggingWidget
 from ccdaf.gui.manual_correction_widget import ManualCorrectionWidget
 from ccdaf.gui.clipping_widget import (
@@ -343,6 +343,9 @@ class CCDAF(QtWidgets.QMainWindow):
         # Seed sets another tool took the picker from — "Start seed selection"
         # resumes these rather than wiping them; see _action_start_seeds.
         self._seed_paused: set = set()
+        # The seeds Start, Undo and Reset act on, by seed type (absent:
+        # every seed). Set by Select seeds…
+        self._seed_ticks: Dict[str, Tuple[str, ...]] = {}
         self.selector: Optional[SeedSelector] = None
         self.tagger: Optional[RegionTagger] = None
         self.editor: Optional[ManualEditor] = None
@@ -756,6 +759,7 @@ class CCDAF(QtWidgets.QMainWindow):
         self.seed_widget.reset_requested.connect(self._action_reset_seeds)
         self.seed_widget.save_requested.connect(self._action_save_seeds)
         self.seed_widget.load_requested.connect(self._action_load_seeds)
+        self.seed_widget.select_requested.connect(self._action_select_seeds)
         body = self._register_section(v, "seeds", "Seed selection")
         body.addWidget(self.seed_widget)
 
@@ -1871,9 +1875,12 @@ class CCDAF(QtWidgets.QMainWindow):
         self._clear_dirty()
 
     def _seeds_for_key(self, type_id: str) -> "Optional[dict]":
-        """Seeds of the *type_id* set as ``{name: xyz}`` when complete, else None."""
+        """Seeds of the *type_id* set as ``{name: xyz}`` when any is placed, else None.
+
+        A set may leave out seeds its atrium does without (the CS, the RAA),
+        so a partial set is still worth keeping."""
         sel = self._selectors.get(type_id)
-        if sel is not None and sel.is_complete:
+        if sel is not None and sel.seeds:
             return {name: s.xyz for name, s in sel.seeds.items()}
         return None
 
@@ -2715,10 +2722,8 @@ class CCDAF(QtWidgets.QMainWindow):
 
         # A set already complete keeps tagging live across the switch; one
         # that is not (or a type that does not tag at all) must not.
-        sel = self._selectors.get(profile.type_id)
         self.tagging_widget.set_seeds_complete(
-            bool(not volume and profile.tags
-                 and sel is not None and sel.is_complete))
+            bool(not volume and self._tag_ready()))
 
         # The editor takes its label from the panel, so a switch that
         # changed the offered set must reach it too, or the next pick is
@@ -2774,7 +2779,8 @@ class CCDAF(QtWidgets.QMainWindow):
         # vertex of a mesh that is rebuilt every time the volume changes.
         if self._volume_mode():
             self.seed_widget.set_progress("No seeds on a volume")
-            for setter in (self.seed_widget.set_start_enabled,
+            for setter in (self.seed_widget.set_select_enabled,
+                           self.seed_widget.set_start_enabled,
                            self.seed_widget.set_undo_enabled,
                            self.seed_widget.set_reset_enabled,
                            self.seed_widget.set_save_enabled,
@@ -2792,7 +2798,8 @@ class CCDAF(QtWidgets.QMainWindow):
         # otherwise offer to write a set with no points in it.
         if total == 0:
             self.seed_widget.set_progress("No seeds for this type")
-            for setter in (self.seed_widget.set_start_enabled,
+            for setter in (self.seed_widget.set_select_enabled,
+                           self.seed_widget.set_start_enabled,
                            self.seed_widget.set_undo_enabled,
                            self.seed_widget.set_reset_enabled,
                            self.seed_widget.set_save_enabled,
@@ -2804,15 +2811,17 @@ class CCDAF(QtWidgets.QMainWindow):
             return
 
         self.seed_widget.set_progress(f"Seeds: {done} / {total}")
+        self.seed_widget.set_select_enabled(mesh_ready)
+        self.seed_widget.set_selected(self._ticks(profile), profile.order)
         self.seed_widget.set_start_enabled(mesh_ready)
         self.seed_widget.set_load_enabled(mesh_ready)
         self.seed_widget.set_undo_enabled(mesh_ready and done > 0)
-        self.seed_widget.set_save_enabled(sel is not None and sel.is_complete)
+        self.seed_widget.set_save_enabled(done > 0)
         self.seed_widget.set_reset_enabled(mesh_ready and sel is not None)
-        if sel is not None and not sel.is_complete:
+        if sel is not None and sel.is_active and not sel.selection_done:
             self._set_seed_prompt(profile, sel.next_name(), done, total)
         elif sel is not None:
-            self.seed_widget.set_prompt("All seeds collected.")
+            self.seed_widget.set_prompt(self._seed_summary(profile, sel))
         elif mesh_ready:
             self.seed_widget.set_prompt("Click 'Start seed selection'.")
         else:
@@ -2846,7 +2855,7 @@ class CCDAF(QtWidgets.QMainWindow):
         # reset) begins from a clean selector, as it always has.
         resumed = self._selectors.get(profile.type_id)
         if (profile.type_id in self._seed_paused
-                and resumed is not None and not resumed.is_complete):
+                and resumed is not None and not resumed.selection_done):
             self._seed_paused.discard(profile.type_id)
             self.selector = resumed
             self.selector.resume()
@@ -2858,14 +2867,25 @@ class CCDAF(QtWidgets.QMainWindow):
             return
 
         self._seed_paused.discard(profile.type_id)
-        self.selector = self._new_selector(profile)
-        self._selectors[profile.type_id] = self.selector
-        self.selector.start()
+        ticks = self._ticks(profile)
+        if not ticks:
+            self.statusBar().showMessage(
+                "No seed is ticked: choose some with Select seeds…")
+            return
+        # All ticked: a fresh set, as it always was. Some: the set in hand
+        # keeps its other seeds and only the ticked ones are picked again.
+        if resumed is None or ticks == profile.order:
+            self.selector = self._new_selector(profile)
+            self._selectors[profile.type_id] = self.selector
+        else:
+            self.selector = resumed
+        self.selector.start(ticks)
         self.seed_widget.set_undo_enabled(True)
         if profile.tags:
             self.tagging_widget.set_seeds_complete(False)
         self.statusBar().showMessage(
-            f"{profile.label} selection active — click on the mesh.")
+            f"{profile.label} selection active ({', '.join(ticks)}) — click "
+            f"on the mesh.")
 
     def _action_undo_seed(self) -> None:
         if self.selector is None:
@@ -2875,19 +2895,25 @@ class CCDAF(QtWidgets.QMainWindow):
             self._take_picker("seeds")
             self.selector.resume()
         if self._current_profile().tags:
-            self.tagging_widget.set_seeds_complete(False)
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
 
     def _action_reset_seeds(self) -> None:
         if self.selector is None:
             return
-        self._take_picker("seeds")
+        profile = self._current_profile()
         # An explicit reset is the user asking to start over — a pause noted
         # earlier must not resurrect the seeds they just discarded.
-        self._seed_paused.discard(self._current_profile().type_id)
-        self.selector.reset()
-        self.selector.start()
-        if self._current_profile().tags:
-            self.tagging_widget.set_seeds_complete(False)
+        self._seed_paused.discard(profile.type_id)
+        # Only the ticked seeds go, and picking does not restart: an empty
+        # seed is a choice (its region is absent, or a band is kept), and
+        # Start is the way to pick it again.
+        self.selector.select(self._ticks(profile))
+        gone = self.selector.clear_selected()
+        self._sync_seed_panel()
+        if profile.tags:
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
+        self.statusBar().showMessage(
+            f"Removed {', '.join(gone)}." if gone else "No ticked seed was placed.")
 
     def _on_seed_progress(self, profile: SeedProfile, next_name: str,
                           done: int, total: int) -> None:
@@ -2896,22 +2922,31 @@ class CCDAF(QtWidgets.QMainWindow):
         if profile.type_id != self._seed_type:
             return
         self.seed_widget.set_progress(f"Seeds: {done} / {total}")
-        # Saving means something only for a complete selection; progress is
-        # emitted on every transition, so this tracks undo and reset too.
-        self.seed_widget.set_save_enabled(done == total)
-        self._set_seed_prompt(profile, next_name, done, total)
+        # A set may leave out the seeds its atrium does without, so any
+        # placed seed is worth saving; progress is emitted on every
+        # transition, so this tracks undo and reset too.
+        self.seed_widget.set_save_enabled(done > 0)
+        sel = self._selectors.get(profile.type_id)
+        if sel is not None and sel.is_active:
+            self._set_seed_prompt(profile, next_name, done, total)
+        elif sel is not None:
+            self.seed_widget.set_prompt(self._seed_summary(profile, sel))
 
     def _on_seeds_complete(self, profile: SeedProfile,
                            seeds: Dict[str, Seed]) -> None:
-        if profile.tags:
-            self.tagging_widget.set_seeds_complete(True)
+        if profile.tags and profile.type_id == self._seed_type:
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
         if profile.type_id == self._seed_type:
-            msg = ("All seeds collected. Ready to tag." if profile.tags
-                   else f"All {profile.label} points collected.")
+            sel = self._selectors.get(profile.type_id)
+            if sel is not None:
+                self.seed_widget.set_prompt(self._seed_summary(profile, sel))
+            msg = ("Seeds collected. Ready to tag." if profile.tags
+                   and self._tag_ready()
+                   else f"{profile.label}: the ticked seeds are placed.")
             self.statusBar().showMessage(msg)
 
     def _action_save_seeds(self) -> None:
-        if self.selector is None or not self.selector.is_complete:
+        if self.selector is None or not self.selector.seeds:
             return
         profile = self._current_profile()
         # Belt and braces against the empty-order case: the panel already
@@ -3005,6 +3040,8 @@ class CCDAF(QtWidgets.QMainWindow):
 
         self.selector = sel
         self.seed_widget.set_undo_enabled(True)
+        if profile.tags:
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
         if problems:
             self._take_picker("seeds")
             self.selector.resume()
@@ -3016,12 +3053,83 @@ class CCDAF(QtWidgets.QMainWindow):
             )
         else:
             self.statusBar().showMessage(
-                f"Loaded {len(profile.order)} {profile.label} from "
+                f"Loaded {len(sel.seeds)} {profile.label} from "
                 f"{source_name} (snapped to the current surface).")
 
     # ==================================================================
     # Tagging
     # ==================================================================
+    def _ticks(self, profile: SeedProfile) -> Tuple[str, ...]:
+        """The seeds of *profile* that Start, Undo and Reset act on."""
+        return self._seed_ticks.get(profile.type_id, profile.order)
+
+    def _action_select_seeds(self) -> None:
+        """Select seeds…: choose the seeds to work on."""
+        profile = self._current_profile()
+        if profile.count == 0:
+            return
+        dlg = SeedSelectDialog(profile.order, self._ticks(profile),
+                               optional=profile.optional_names, parent=self)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        ticks = dlg.ticked()
+        self._seed_ticks[profile.type_id] = ticks
+        # Picking under way follows the new choice: stop it, and Start
+        # picks the ticked seeds again.
+        if self.selector is not None and self.selector.is_active:
+            self.selector.stop()
+        if self.selector is not None:
+            self.selector.select(ticks)
+        self._sync_seed_panel()
+        if profile.tags:
+            self.tagging_widget.set_seeds_complete(self._tag_ready())
+
+    def _seed_summary(self, profile: SeedProfile, sel: SeedSelector) -> str:
+        """The prompt when nothing is being picked: what is placed, what is not."""
+        empty = [n for n in profile.order if n not in sel.seeds]
+        if not empty:
+            return "All seeds collected."
+        return ("Seeds placed. Empty: " + ", ".join(empty)
+                + ". Tick a seed in Select seeds… and press Start to pick it.")
+
+    def _tag_plan(self) -> "Optional[dict]":
+        """What Run tagging does with each region of the chosen seed type.
+
+        A placed seed grows its region. A region with no seed is *kept*
+        when its seed is not ticked and its cells are already on the mesh
+        (a band at an opening); otherwise it is *absent* when the atrium
+        does without it (``profile.optional_names``), and *missing* if
+        not. ``None`` when the type does not tag or has no seeds.
+        """
+        profile = self._current_profile()
+        sel = self._seed_selector()
+        if sel is None or self.tagger is None:
+            return None
+        atrium = self._atrium()
+        tags = self.tagger.mesh.cell_data.get("elemTag")
+        on_mesh = set(np.unique(np.asarray(tags)).tolist()) if tags is not None else set()
+        ticks = set(self._ticks(profile))
+        placed = sel.seeds_for_tagging()
+        keep, absent, missing = [], [], []
+        for name in profile.order:
+            if name in profile.no_tag_names or name not in atrium.regions:
+                continue
+            if name in placed:
+                continue
+            if name not in ticks and atrium.regions[name] in on_mesh:
+                keep.append(name)
+            elif name in profile.optional_names:
+                absent.append(name)
+            else:
+                missing.append(name)
+        return {"seeds": placed, "keep": keep, "absent": absent,
+                "missing": missing}
+
+    def _tag_ready(self) -> bool:
+        plan = self._tag_plan()
+        return bool(plan is not None and not plan["missing"]
+                    and (plan["seeds"] or plan["keep"]))
+
     def _atrium(self) -> "atrial_labels.Atrium":
         """The atrium the chosen seed type works on."""
         return atrial_labels.RA if self._current_profile().atrium == "RA" else atrial_labels.LA
@@ -3044,10 +3152,15 @@ class CCDAF(QtWidgets.QMainWindow):
         seed_sel = self._seed_selector()
         if self.tagger is None or seed_sel is None:
             return
-        if not seed_sel.is_complete:
+        plan = self._tag_plan()
+        if plan is None or plan["missing"]:
+            missing = ", ".join(plan["missing"]) if plan else ""
             QtWidgets.QMessageBox.warning(
                 self, "Seeds incomplete",
-                "Please complete seed selection before tagging.",
+                f"These seeds are needed before tagging: {missing}.\n\n"
+                "A seed the atrium cannot do without must be placed, unless "
+                "its region is already tagged (a band at an opening) and the "
+                "seed is not ticked in Select seeds…",
             )
             return
         try:
@@ -3076,8 +3189,9 @@ class CCDAF(QtWidgets.QMainWindow):
         try:
             sources = (self._endo_session["loops"] if self._on_endocardium()
                        else None)
-            self.tagger.tag(seed_sel.seeds_for_tagging(), atrium=self._atrium(),
-                            sources=sources)
+            self.tagger.tag(plan["seeds"], atrium=self._atrium(),
+                            sources=sources, keep=plan["keep"],
+                            absent=plan["absent"])
             self._mark_dirty()
         except Exception as exc:
             QtWidgets.QMessageBox.critical(self, "Tagging failed", str(exc))
@@ -4237,8 +4351,9 @@ class CCDAF(QtWidgets.QMainWindow):
                      f"opening ({', '.join(sorted(bands))}). Correct it with "
                      "the Manual correction tools if needed (Band at opening "
                      "re-tags one opening at another width). For veins with a "
-                     "longer stub you can instead place seeds and Run tagging, "
-                     "which replaces the bands")
+                     "longer stub you can instead place seeds and Run tagging; "
+                     "a band stays when its seed is empty and not ticked in "
+                     "Select seeds…, so the RAA can be grown alone")
         elif done:
             steps = "All seeds are placed: press Run tagging in the Tagging panel"
         else:

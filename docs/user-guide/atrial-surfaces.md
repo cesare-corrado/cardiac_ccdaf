@@ -123,17 +123,19 @@ on the endocardium and then carried into the wall.
 2. On a volume from **Extract chambers**, the seeds the openings can tell
    are placed for you: each vein and appendage seed just inside the opening
    its cap closed, and the MV or TV seed at the valve. Seeds with no cap
-   (the CS and the RAA) are left for you to place.
+   (the CS and the RAA) are left for you to place, or to leave empty.
 3. Each vein and appendage opening the tag names explain gets a **3 mm
    band** along its edge at once, as **Band at opening** would give. In the
    four-chamber cohorts the veins are clipped at or near the ostium, so
    there is too little stub to grow a region from a seed, and the band is
    the reliable answer: on one Zenodo mesh every tetrahedron of the
    segmentation's own vein rings took its vein's label. For veins with a
-   longer stub, **Run tagging** grows them from their seeds instead (it
-   replaces the bands); each such vein whose opening is known grows from
-   its whole cut edge too, so it wraps round its circumference and cannot
-   take the next vein's edge. On a clipped vein that growth reaches too far
+   longer stub, **Run tagging** grows them from their seeds instead. A
+   band stays when its seed is empty and not ticked in **Select seeds…**
+   (see [Seeds left empty](seeds-tagging.md#seeds-left-empty)), so you
+   can grow the RAA alone and keep the SVC and IVC bands. Each vein
+   whose opening is known grows from its whole cut edge too, so it wraps
+   round its circumference and cannot take the next vein's edge. On a clipped vein that growth reaches too far
    into the body, which is why the band comes first.
    Two openings closer than twice the band width would meet halfway, on a
    line of shared vertices; the band triangles at those vertices go back to
