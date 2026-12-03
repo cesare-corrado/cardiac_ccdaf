@@ -511,3 +511,30 @@ third, 135 faces were epicardium alone and rim together.
 The fibres stray from the path at the band's two ends, where it reaches
 half its width beyond the path into the SVC and LAA rings, and where the
 path dips into the groove between the atria and runs through the wall.
+
+#### Septal insulation
+
+Where the two atria touch, along the septum and the groove between them,
+they share nodes. A simulation conducts through any node its elements
+share, so activation would cross the whole contact and not only
+Bachmann's bundle. The atrial fibres therefore also mark an insulating
+layer: the LA tetrahedra that hold a node the RA also holds, outside the
+band. It is written as the cell field `septal_insulation` (1 in the
+layer). **Export > Carp** can write it with a tag of its own (see
+[Export](export.md#septal-insulation)); give that tag a near-zero
+conductivity and the band is the only bridge between the atria.
+
+One layer of elements on one side is enough: no other LA tetrahedron
+holds a shared node, so outside the band no conducting LA element shares
+a node with an RA one. The LA side is used because its wall is usually the
+thicker. The report gives the layer's size and warns if the atria still
+meet outside the band, or no longer meet at all (no band was drawn).
+
+**Septal insulation on 11 four-chamber hearts**
+
+| | Range over the hearts |
+|---|---|
+| Nodes the atria share | 251 to 3,085 |
+| Insulating layer | 0.5 to 6.8% of the LA |
+| Atria meeting outside the band | none |
+| Bridge left by the band | 32 to 91 nodes, 4.6 to 9.4 mm across |

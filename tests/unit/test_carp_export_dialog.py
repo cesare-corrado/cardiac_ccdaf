@@ -174,3 +174,23 @@ def test_the_scale_starts_from_the_mesh_units(qapp, tmp_path):
     dlg = CarpExportDialog(grid, start_dir=str(tmp_path), default_name="mesh")
     assert dlg.spn_scale.value() == pytest.approx(1.0)
     assert _dialog(tmp_path).spn_scale.value() == pytest.approx(1000.0)
+
+
+def test_the_band_and_insulation_boxes_show_only_with_their_fields(qapp, tmp_path):
+    from ccdaf.core import carp_export as ce
+    plain = _dialog(tmp_path)
+    assert plain.chk_band.isHidden() and plain.chk_insulation.isHidden()
+    options = plain.options()
+    assert options.band_tag is None and options.insulation_tag is None
+    grid = _grid()
+    marks = np.zeros(grid.n_cells, np.int32)
+    marks[:3] = 1
+    grid.cell_data[ce.BAND_FIELD] = marks
+    grid.cell_data[ce.INSULATION_FIELD] = marks[::-1].copy()
+    dlg = CarpExportDialog(grid, start_dir=str(tmp_path), default_name="mesh")
+    assert not dlg.chk_band.isHidden() and not dlg.chk_insulation.isHidden()
+    options = dlg.options()
+    assert (options.band_tag, options.insulation_tag) == (
+        ce.DEFAULT_BAND_TAG, ce.DEFAULT_INSULATION_TAG)
+    dlg.chk_insulation.setChecked(False)
+    assert dlg.options().insulation_tag is None

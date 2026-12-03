@@ -56,6 +56,16 @@ default). The band's elements are written with that tag over the region
 tag chosen above, so a simulation can give the bundle its own conductivity
 in a region of its own. Untick it to leave them their region's tag.
 
+### Septal insulation
+
+On the same volume the atrial fibres also mark the layer that keeps the
+atria apart outside Bachmann's bundle (the cell field
+`septal_insulation`, see [Septal insulation](uac.md#septal-insulation)).
+The window then shows **Septal insulation as tag**, ticked, with a tag (51
+by default). Give that tag a near-zero conductivity in the simulation, and
+activation crosses between the atria only through the band. Where an
+element is in both, the band's tag wins (by construction there is none).
+
 ### Fibres
 
 With no fibre field the file is written in the fibre-only form with every

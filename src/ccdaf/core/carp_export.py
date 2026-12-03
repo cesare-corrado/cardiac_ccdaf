@@ -151,10 +151,26 @@ BAND_FIELD: str = "bb_band"
 DEFAULT_BAND_TAG: int = 50
 
 
+#: Cell field marking the elements that insulate one atrium from the other
+#: outside Bachmann's bundle (see :mod:`ccdaf.core.uac.volume_fibres`).
+INSULATION_FIELD: str = "septal_insulation"
+#: The tag the insulation is written with by default.
+DEFAULT_INSULATION_TAG: int = 51
+
+
+def _marks(dataset, name: str) -> bool:
+    return (dataset is not None and name in dataset.cell_data
+            and bool(np.any(np.asarray(dataset.cell_data[name]))))
+
+
 def has_band(dataset) -> bool:
     """Whether *dataset* carries a Bachmann's bundle band to tag."""
-    return (dataset is not None and BAND_FIELD in dataset.cell_data
-            and bool(np.any(np.asarray(dataset.cell_data[BAND_FIELD]))))
+    return _marks(dataset, BAND_FIELD)
+
+
+def has_insulation(dataset) -> bool:
+    """Whether *dataset* carries a septal insulation layer to tag."""
+    return _marks(dataset, INSULATION_FIELD)
 
 
 def region_fields(dataset) -> List[str]:
@@ -227,6 +243,9 @@ class CarpExportOptions:
     #: Tag written for the elements of Bachmann's bundle (``bb_band`` 1),
     #: over the region tag; ``None`` leaves them their region's tag.
     band_tag: Optional[int] = None
+    #: Tag written for the septal insulation (``septal_insulation`` 1), over
+    #: the region tag; ``None`` leaves them their region's tag.
+    insulation_tag: Optional[int] = None
 
     @property
     def prefix(self) -> Path:
@@ -258,8 +277,9 @@ class CarpExportOptions:
                 raise ValueError("The wall thickness must be greater than 0.")
             if self.epi_tag_offset < 0 or self.line_tag < 0:
                 raise ValueError("Tags cannot be negative.")
-        if self.band_tag is not None and self.band_tag < 0:
-            raise ValueError("Tags cannot be negative.")
+        for tag in (self.band_tag, self.insulation_tag):
+            if tag is not None and tag < 0:
+                raise ValueError("Tags cannot be negative.")
 
 
 @dataclass
@@ -345,11 +365,14 @@ def _tags(dataset, options: CarpExportOptions, n_elements: int,
           notes: List[str]) -> Optional[np.ndarray]:
     """The ``.elem`` region column, or ``None``."""
     tags = _region_tags(dataset, options, n_elements, notes)
-    if options.band_tag is not None and has_band(dataset):
-        band = np.asarray(dataset.cell_data[BAND_FIELD])
-        if band.ndim == 1 and band.shape[0] == n_elements:
+    for name, tag in ((INSULATION_FIELD, options.insulation_tag),
+                      (BAND_FIELD, options.band_tag)):
+        if tag is None or not _marks(dataset, name):
+            continue
+        marked = np.asarray(dataset.cell_data[name])
+        if marked.ndim == 1 and marked.shape[0] == n_elements:
             tags = tags.copy()
-            tags[band != 0] = int(options.band_tag)
+            tags[marked != 0] = int(tag)
     return tags
 
 
@@ -586,7 +609,8 @@ def write_carp(dataset, options: CarpExportOptions, *,
 
 
 __all__ = [
-    "ELEMENT_CODE", "DEFAULT_SCALE", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
+    "ELEMENT_CODE", "DEFAULT_SCALE", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
+    "has_insulation", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
     "BILAYER_FIBRES", "bilayer_availability", "write_bilayer",
     "PLACEHOLDER_FIBRE", "MAX_TAG", "DEFAULT_TAG", "MIN_FIBRE_NORM",
     "PLAUSIBLE_EXTENT_UM",

@@ -72,6 +72,18 @@ short of the appendage, so the band is drawn from the anatomy instead:
 The band is written as the cell field ``bb_band`` (1 in it, 0 elsewhere);
 ``elemTag`` is not changed. The CARP export can write it as a region tag
 of its own.
+
+Septal insulation
+-----------------
+Where the atria touch they share nodes, and a simulation conducts through
+any node its elements share: activation would cross the whole contact,
+not only Bachmann's bundle. The LA's tetrahedra that touch a shared node,
+outside the band, are marked in the cell field ``septal_insulation``; the
+CARP export can tag them, and a near-zero conductivity there leaves the
+band as the only bridge. One layer on one side is enough: no other LA
+tetrahedron holds a shared node, so outside the band no conducting LA
+element shares a node with an RA one. The LA side is chosen because its
+wall is usually the thicker.
 """
 from __future__ import annotations
 
@@ -80,9 +92,11 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 import pyvista as pv
+import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from ccdaf.core.carp_export import BAND_FIELD
+from ccdaf.core.carp_export import BAND_FIELD, INSULATION_FIELD
 from ccdaf.core.chamber_extract import _shared_faces
 from ccdaf.core.surface_labels import (
     EPI, LA_ENDO, LABEL_MASK_FIELD, RA_ENDO, face_labels_from_mask,
@@ -94,6 +108,8 @@ from ccdaf.core.volume_mesh import boundary_surface, is_volume, tetrahedra
 FIBRE, SHEET = "fiber", "sheet"
 #: Cell field: 1 in Bachmann's bundle, 0 elsewhere.
 BB_BAND = BAND_FIELD
+#: Cell field: 1 in the layer insulating the atria outside the band.
+INSULATION = INSULATION_FIELD
 #: The band's width, mm.
 BAND_MM: float = 8.6
 
@@ -110,6 +126,8 @@ class VolumeFibres:
     filled: int = 0
     #: Per tetrahedron, 1 in Bachmann's bundle (both atria only).
     band: Optional[np.ndarray] = None
+    #: Per tetrahedron, 1 in the septal insulation (both atria only).
+    insulation: Optional[np.ndarray] = None
     notes: List[str] = field(default_factory=list)
 
     def lines(self) -> List[str]:
@@ -220,7 +238,7 @@ def _compute_both(grid, surface, labels, band_mm: float) -> VolumeFibres:
     fibre = np.zeros((n, 3))
     sheet = np.zeros((n, 3))
     reports, turns, filled, notes = [], [], 0, []
-    _owner, volumes = vuac.atrium_volumes(grid)
+    owner, volumes = vuac.atrium_volumes(grid)
     for atrium in ("LA", "RA"):
         sub, pid, cells = volumes[atrium]
         a, b, d = vuac.own_values(grid, atrium, sub, pid, cells)
@@ -254,9 +272,57 @@ def _compute_both(grid, surface, labels, band_mm: float) -> VolumeFibres:
                 f = _unit(fibre[band] - np.sum(fibre[band] * n_, 1, keepdims=True) * n_)
             fibre[band] = np.where(np.isfinite(f).all(1, keepdims=True), f, fibre[band])
             fibre[~np.isfinite(fibre).all(1)] = 0.0
+    insulation, why = septal_insulation(grid, owner, band)
+    notes += why
     return VolumeFibres(fibre=fibre, sheet=sheet, reports=reports,
                         turn_deg=np.concatenate(turns) if turns else np.zeros(0),
-                        filled=filled, band=band.astype(np.int32), notes=notes)
+                        filled=filled, band=band.astype(np.int32),
+                        insulation=insulation.astype(np.int32), notes=notes)
+
+
+def septal_insulation(grid, owner: np.ndarray, band: np.ndarray
+                      ) -> Tuple[np.ndarray, List[str]]:
+    """The LA tetrahedra (*owner* -1) holding a node the RA (+1) also
+    holds, outside *band*; and notes saying what it leaves connected.
+
+    See the module notes for why one layer on the LA side is enough."""
+    tets = tetrahedra(grid)
+    owner = np.asarray(owner)
+    band = np.asarray(band, dtype=bool)
+    la, ra = owner < 0, owner > 0
+    shared = np.intersect1d(np.unique(tets[la]), np.unique(tets[ra]))
+    if not len(shared):
+        return np.zeros(len(tets), dtype=bool), []
+    touch = np.zeros(grid.n_points, dtype=bool)
+    touch[shared] = True
+    insulation = la & touch[tets].any(1) & ~band
+    count = int(insulation.sum())
+    notes = [f"Septal insulation: {count:,} LA tetrahedra "
+             f"({100 * count / max(int(la.sum()), 1):.1f}% of the LA) at the "
+             f"{len(shared):,} nodes the atria share, outside the band."]
+    if bridged(tets, owner, ~insulation, grid.n_points):
+        if band.any() and bridged(tets, owner, ~insulation & ~band, grid.n_points):
+            notes.append("The atria still meet outside Bachmann's bundle.")
+    else:
+        notes.append("With the insulation the atria do not meet at all: "
+                     "there is no Bachmann's bundle to join them.")
+    return insulation, notes
+
+
+def bridged(tets: np.ndarray, owner: np.ndarray, conducting: np.ndarray,
+            n_points: int) -> bool:
+    """Whether the *conducting* tetrahedra join an LA one to an RA one
+    through nodes they share."""
+    idx = np.where(conducting)[0]
+    if not len(idx):
+        return False
+    rows = np.repeat(np.arange(len(idx)), 4)
+    incidence = sp.csr_matrix((np.ones(rows.size), (rows, tets[idx].ravel())),
+                              shape=(len(idx), n_points))
+    adjacency = sp.bmat([[None, incidence], [incidence.T, None]]).tocsr()
+    _n, label = connected_components(adjacency, directed=False)
+    label = label[:len(idx)]
+    return bool(np.intersect1d(label[owner[idx] < 0], label[owner[idx] > 0]).size)
 
 
 def _epicardium_graph(grid, surface, labels):
@@ -486,8 +552,11 @@ def write(grid, result: VolumeFibres):
     grid.cell_data[SHEET] = result.sheet
     if result.band is not None:
         grid.cell_data[BB_BAND] = result.band
+    if result.insulation is not None:
+        grid.cell_data[INSULATION] = result.insulation
     return grid
 
 
-__all__ = ["FIBRE", "SHEET", "BB_BAND", "BAND_MM", "Band", "VolumeFibres",
-           "availability", "bachmann_band", "blend", "compute", "write"]
+__all__ = ["FIBRE", "SHEET", "BB_BAND", "BAND_MM", "INSULATION", "Band",
+           "VolumeFibres", "availability", "bachmann_band", "blend", "bridged",
+           "compute", "septal_insulation", "write"]
