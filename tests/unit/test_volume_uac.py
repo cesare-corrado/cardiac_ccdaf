@@ -95,3 +95,29 @@ def test_a_right_atrium_without_cs_and_appendage_needs_its_contact():
     del grid.point_data["contactTag"]
     ok, why = vu.availability(grid)
     assert not ok and "septal" in why
+
+
+def _fake_run():
+    """A surface run of two points, one per half, with working-frame values."""
+    import types
+    from ccdaf.core.uac.flatten import ANTERIOR, POSTERIOR
+    P = np.array([[0.0, 0, 0], [1.0, 0, 0]])
+    half = lambda side, node, uv: types.SimpleNamespace(   # noqa: E731
+        side=side, nodes=np.array([node]), uv=np.array([uv]),
+        triangles=np.zeros(0, int))
+    return types.SimpleNamespace(
+        surface=types.SimpleNamespace(P=P, t=np.zeros((0, 3), int)),
+        attempt=types.SimpleNamespace(halves=[
+            half(POSTERIOR, 0, (0.2, 0.9)), half(ANTERIOR, 1, (0.7, 0.3))])), P
+
+
+def test_the_right_atrium_s_halves_are_turned_to_its_own_frame():
+    """The right atrium's run keeps its halves in the left atrium's working
+    frame and transposes only its point arrays: read raw, every RA volume
+    had α and β swapped (the SVC at α 0.89, β 0.55 instead of 0.55, 0.89)."""
+    run, P = _fake_run()
+    vol = np.array([10, 11])
+    la, _ = vu._halves(run, P, vol, "LA")
+    ra, _ = vu._halves(run, P, vol, "RA")
+    assert la[0][10] == (0.2, 0.9) and la[1][11] == (0.7, 0.3)
+    assert ra[0][10] == (0.9, 0.2) and ra[1][11] == (0.3, 0.7)

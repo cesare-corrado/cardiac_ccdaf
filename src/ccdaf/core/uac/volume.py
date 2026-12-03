@@ -168,7 +168,8 @@ class VolumeUac:
         if self.epi_run is not None:
             lines.append("Epicardium: " + self.epi_run.summary())
         n = np.bincount(self.half, minlength=2)
-        lines.append(f"Tetrahedra: {n[0]:,} posterior, {n[1]:,} anterior; "
+        names = ("lateral", "septal") if self.atrium == "RA" else ("posterior", "anterior")
+        lines.append(f"Tetrahedra: {n[0]:,} {names[0]}, {n[1]:,} {names[1]}; "
                      f"{self.folded:,} folded ({100 * self.folded / max(n.sum(), 1):.2f}%).")
         lines += self.notes
         return "\n".join(lines)
@@ -239,12 +240,17 @@ def _surface(grid, surface, labels, key):
             tags, origin[nodes])
 
 
-def _halves(run, points, vol) -> Tuple[Dict[int, Dict[int, Tuple[float, float]]],
-                                       np.ndarray]:
+def _halves(run, points, vol, atrium: str = "LA"
+            ) -> Tuple[Dict[int, Dict[int, Tuple[float, float]]], np.ndarray]:
     """Per half, volume node -> (α, β) of that half; and each repaired
     triangle's half. The repaired surface may copy a point (a pinch, a
     tunnel's cut): copies are matched back to the volume node they sit on;
-    a tunnel patch's new centre point has none and is left out."""
+    a tunnel patch's new centre point has none and is left out.
+
+    The right atrium's run is made in the left atrium's working frame and
+    only its point arrays are transposed (see :mod:`ccdaf.core.uac.right`),
+    so its halves are turned to the right atrium's (α, β) here. Half 0 is
+    then the lateral half (α below 0.5) and half 1 the septal one."""
     P = np.asarray(run.surface.P, dtype=float)
     d, idx = cKDTree(points).query(P)
     tol = 1e-6 * max(float(np.ptp(points, axis=0).max()), 1.0)
@@ -255,7 +261,8 @@ def _halves(run, points, vol) -> Tuple[Dict[int, Dict[int, Tuple[float, float]]]
     for h in att.halves:
         side = 0 if h.side == POSTERIOR else 1
         ok = h.nodes < n_real
-        for node, uv in zip(h.nodes[ok], h.uv[ok]):
+        uvs = h.uv[ok][:, ::-1] if atrium == "RA" else h.uv[ok]
+        for node, uv in zip(h.nodes[ok], uvs):
             v = to_vol[node]
             if v >= 0:
                 values[side][int(v)] = (float(uv[0]), float(uv[1]))
@@ -405,10 +412,12 @@ def own_values(grid, atrium: str, sub, pid: np.ndarray, cells: np.ndarray,
     X = np.asarray(sub.points, dtype=float)
     local = tetrahedra(sub)
     shared = shared_mask[pid]
-    # Each tetrahedron's half, from its own β: below 0.5 is posterior, and
-    # where the halves meet at the cut β jumps from b to 1 - b.
-    posterior = np.asarray(grid.cell_data[BETA_TET], dtype=float)[cells] < 0.5
-    for side in (~posterior, posterior):           # posterior last: it wins
+    # Each tetrahedron's half. The right atrium's halves are lateral (α
+    # below 0.5) and septal, and where they meet on the lines from the
+    # cavae to the valve α jumps from a to 1 - a; half 0 (lateral) is
+    # written last, as in the run, so it wins on that cut.
+    lateral = np.asarray(grid.cell_data[ALPHA_TET], dtype=float)[cells] < 0.5
+    for side in (~lateral, lateral):
         if not side.any():
             continue
         nodes, loc = np.unique(local[side], return_inverse=True)
@@ -494,7 +503,7 @@ def _compute_one(grid, atrium: str, epicardium: str, *, options=None,
                                    on_status=on_status, should_stop=should_stop)
         except uac_core.UacError as exc:
             raise VolumeUacError(f"The {what}'s surface UAC failed: {exc}") from None
-        return run, *_halves(run, P * mm, vol)
+        return run, *_halves(run, P * mm, vol, atrium)
 
     endo_run, endo_values, (endo_tri, endo_half) = surface_uac(endo_key, "endocardium")
     epi_run, epi_values = None, {0: {}, 1: {}}
