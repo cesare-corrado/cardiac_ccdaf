@@ -47,26 +47,26 @@ Extraction takes about 15 seconds instead of 6 when it splits.
 When the two atria cannot be labelled together, or the labelling does not
 find each endocardium, the split falls back to the tags: each BB element
 goes to the atrium whose own tissue (body and rings) is nearer along BB.
-Extraction then warns. This happens when labelling both atria together does
-not find each endocardium, so a wall leaks somewhere. It happened in 10 of
-37 four-chamber hearts, and labelling then failed on the LA extracted alone
-in all 10, and on the RA alone in 6.
+Extraction then warns. In 37 four-chamber hearts this happened in 1: BB did
+not line the RA endocardium, and labelling the LA extracted alone then
+failed.
 
 **Defects of the segmentation.** Extraction warns about defects that later
 steps trip on. Fix them in the segmentation: ccdaf does not repair them.
+(A gap in a valve's rim is different: labelling closes it, see
+[Gaps in a valve's rim](#gaps-in-a-valves-rim).)
 
 **Defects that extraction or labelling reports**
 
 | Defect | When it is said | What goes wrong |
 |---|---|---|
 | Two caps or valves touch on the kept tissue (the IVC cap and the tricuspid valve, say) | after extraction, with the tags and the number of nodes | They leave one hole instead of two. The hole takes one opening's name, so the other gets no band, and the [atrial coordinates](uac.md), which need each opening apart, fail |
-| Shared tissue (BB) split by nearness: both atria together give too few endocardia | after extraction, and again in the labelling error | A wall leaks. Labelling the LA alone failed in 10 of 10 such hearts, the RA alone in 6 |
+| Shared tissue (BB) split by nearness: BB does not line each atrium's endocardium | after extraction, and again in the labelling error | The split can leave a hole in the wall. In the 1 heart of 37 like this, labelling the LA alone failed |
 | The atrium touches ventricular tissue | in the labelling error, as a place to look | A valve's rim may not go all the way round, so the endocardium and the epicardium stay joined |
 
 In 37 four-chamber hearts, two openings touched in 2 (at 1 to 20 nodes).
-An atrium touched ventricular tissue in 14 (at 1 to 111 nodes); of the 4
-of those labelled, 3 labelled well. That is why the ventricle contact is
-said only when labelling fails.
+An atrium touched ventricular tissue in 14 (at 1 to 111 nodes). That
+contact is said only when labelling fails, as a place to look.
 
 Where a removed cap or valve met the kept tissue is exactly the rim. Before
 the caps go, each node of those faces gets the cap's tag in a point array,
@@ -96,6 +96,33 @@ Removing the rims leaves one epicardium, and one endocardium per atrium.
 Stray pieces of a few faces next to a rim join the rim. Anything else (an
 opening missed, or a hole in the wall) is refused with a message, rather than
 labelled wrongly.
+
+### Gaps in a valve's rim
+
+At the mitral or tricuspid valve, a few faces of the atrium can touch the
+AV plane (a tag with role "other" and no chamber) or ventricular tissue,
+instead of the valve. The recorded rim then has a gap there, and the
+endocardium joins the epicardium through it. Labelling fails, or, with both
+atria, finds one endocardium only.
+
+ccdaf then labels again with each gap closed: the rim grows over the
+boundary faces whose three nodes touch that tissue, where they join a rim.
+The report says how many faces were added and what they touch. This is done
+only when labelling fails without it, so a volume that labels without it
+gets the same labels as before.
+
+**Labelling of 16 four-chamber hearts with the gaps closed**
+
+| Hearts | LA alone | RA alone | Both together |
+|---|---|---|---|
+| 9 with a gap: before | failed on 9 | failed on 6 | one endocardium on 7, failed on 2 |
+| 9 with a gap: now | 9 labelled | 9 labelled | both endocardia on 9 |
+| 1 with BB not lining the RA | failed, before and now | labelled | labelled |
+| 6 without a gap | same labels as before | same | same |
+
+Each endocardium found lay, node for node, on the segmentation's own
+endocardium. Where the gap is closed, the rim is 2 to 9% of the surface
+larger, taken from the epicardium near the valves.
 
 ### Which atrium is which
 
