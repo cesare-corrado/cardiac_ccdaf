@@ -32,6 +32,9 @@ def test_the_label_table_keeps_the_atria_apart():
     assert al.legend_atria([1]) == (al.LA,)
     assert al.legend_atria([2, 21]) == (al.RA,)
     assert al.legend_atria([1, 11, 2, 23]) == (al.LA, al.RA)
+    # Both atria, the left tagged and the right not yet: its body counts.
+    assert al.legend_atria([1, 11, 2]) == (al.LA, al.RA)
+    assert al.legend_atria([2, 21, 1]) == (al.LA, al.RA)
     assert al.body_for([21, 2]) == 2 and al.body_for([11]) == 1 and al.body_for([]) == 1
 
 

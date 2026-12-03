@@ -100,9 +100,16 @@ def test_every_tag_present_is_in_the_table(tags):
 
 def test_a_mixed_tagging_is_not_treated_as_atrial():
     """One foreign value is enough: the atrial names no longer describe it."""
+    ordered, _, names = _region_legend(np.asarray([1, 11, 5]))
+    assert ordered == [1, 5, 11]
+    assert list(names.values()) == ["1", "5", "11"]
+
+
+def test_the_other_atrium_s_body_is_not_foreign():
+    """A volume holding both atria, the LA tagged and the RA not yet: 2 is
+    the RA body, so both atria's legends show."""
     ordered, _, names = _region_legend(np.asarray([1, 11, 2]))
-    assert ordered == [1, 2, 11]
-    assert list(names.values()) == ["1", "2", "11"]
+    assert "RA body" in names.values() and "LSPV" in names.values()
 
 
 def test_an_empty_tagging_still_yields_a_table():

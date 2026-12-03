@@ -4387,6 +4387,10 @@ class CCDAF(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Tag the endocardium", str(exc))
             return
         mapping = self._tag_map
+        # The openings are named by the tags the volume came with: once one
+        # atrium of a volume holding both is applied, those are kept beside
+        # the new labels (sourceTagMap), and the volume's own map is gone.
+        openings = volume_tags.opening_names(grid, mapping)
         # The endocardium carries ccdaf's atrial labels, not the volume's
         # tags, so the volume's names do not describe it: 1 is the LA body
         # here even where the tag names call 1 the LV. They come back with
@@ -4398,7 +4402,7 @@ class CCDAF(QtWidgets.QMainWindow):
                               "title": self.windowTitle(),
                               # Each known opening's edge: its vein grows
                               # from the whole cut edge, not the seed alone.
-                              "loops": volume_tags.opening_loops(endo, mapping)}
+                              "loops": volume_tags.opening_loops(endo, openings)}
         self._replace_mesh(endo)
         # The tools gated on a surface (tagging, correction, clipping) come
         # back on: the working mesh is now one.
@@ -4420,13 +4424,13 @@ class CCDAF(QtWidgets.QMainWindow):
         # Veins clipped at or near the ostium: a band at each known opening
         # is more reliable than growing from a seed (see BAND_MM).
         scale = UNITS[guess_unit(endo)]
-        bands = volume_tags.band_openings(endo, mapping, atrium,
+        bands = volume_tags.band_openings(endo, openings, atrium,
                                           volume_tags.BAND_MM / scale)
         # Seeds only matter to Run tagging, so they are placed for you only
         # when there are no bands. With bands, a short stub would fail the
         # checks made on a seed picked by hand, which reads as an error.
         seeds = ({} if bands
-                 else volume_tags.seeds_from_openings(endo, mapping))
+                 else volume_tags.seeds_from_openings(endo, openings))
         if seeds:
             self._apply_loaded_seeds(seeds, "the recorded openings")
         self._sync_seed_panel()
@@ -4452,9 +4456,9 @@ class CCDAF(QtWidgets.QMainWindow):
         text = (f"Tagging the {atrium} endocardium"
                 + (f": {placed} seed(s) placed from the openings." if placed
                    else ".")
-                + f"\n\n{steps}. When the regions look right, press Accept "
-                "tagging, then choose Actions > Apply to volume to carry the "
-                "labels into the wall.")
+                + f"\n\n{steps}. When the regions look right, choose "
+                "Actions > Apply to volume to carry the labels into the wall "
+                "(it accepts the tagging first).")
         self.statusBar().showMessage(text.replace("\n\n", " "))
         QtWidgets.QMessageBox.information(self, "Tag the endocardium", text)
 
@@ -4465,6 +4469,9 @@ class CCDAF(QtWidgets.QMainWindow):
             return
         session = self._endo_session
         grid = session["grid"]
+        # Accept tagging first, as the button would: pending picks are
+        # committed and each region kept in one piece.
+        stray = self._accept_tagging() if self.editor is not None else 0
         endo = self.loader.mesh
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
@@ -4488,9 +4495,13 @@ class CCDAF(QtWidgets.QMainWindow):
         self._replace_volume(new)
         self._sync_profile_panels()
         self.setWindowTitle(session["title"])
-        self.statusBar().showMessage(result.summary())
-        QtWidgets.QMessageBox.information(self, "Apply to volume",
-                                          result.summary())
+        text = result.summary()
+        if stray:
+            text = (f"Tagging accepted: {stray} stray label cell"
+                    f"{'s' if stray != 1 else ''} reassigned to keep each "
+                    f"region connected.\n\n{text}")
+        self.statusBar().showMessage(text.replace("\n\n", " "))
+        QtWidgets.QMessageBox.information(self, "Apply to volume", text)
 
     def _action_extract_chambers(self) -> None:
         """Actions → Extract chambers…: keep some chambers' tissue."""

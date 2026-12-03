@@ -113,12 +113,16 @@ def legend_atria(tags: Iterable[int]) -> Optional[Tuple[Atrium, ...]]:
     An atrium counts when one of its *regions* is present: a body number
     alone is not enough, because other meshes use small numbers too (a
     ventricular mesh labels the left ventricle 1 and the right ventricle 2).
-    A fresh mesh, body 1 everywhere, is the left atrium. Every label present
-    must belong to an atrium that counts."""
+    A fresh mesh, body 1 everywhere, is the left atrium. Once one atrium
+    counts, the other's body counts too: a volume holding both atria, with
+    the left tagged and the right not yet, is the right atrium's body.
+    Every label present must belong to an atrium that counts."""
     present = {int(t) for t in tags}
     if present == {LA.body}:
         return (LA,)
     atria = tuple(a for a in ATRIA if present & set(a.regions.values()))
+    if atria:
+        atria = tuple(a for a in ATRIA if a in atria or a.body in present)
     if not atria or not present <= {v for a in atria for v in a.values}:
         return None
     return atria
