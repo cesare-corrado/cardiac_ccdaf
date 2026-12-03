@@ -110,8 +110,35 @@ its two tags (epicardial offset and line tag) then appear below.
 - **Points are written with 8 significant digits**, so the 0.1 mm lines keep
   their length to about 0.01 µm (with 6 digits it would vary by ±0.6%).
 
-The published bilayer models can also carry a third layer for Bachmann's
-bundle; ccdaf does not write it yet.
+### Bachmann's bundle in a bilayer
+
+A left atrium with bilayer fibres that also carries Bachmann's bundle
+(**Actions > Bachmann's bundle**, see
+[Bachmann's bundle on a left atrium](uac.md#bachmanns-bundle-on-a-left-atrium):
+cell fields `bb` and `fibre_bb`) can be written with the bundle as a **third layer**, as in the
+published left-atrial bilayer models. Choose **fibre_bilayer + Bachmann's
+bundle** as the fibres: the bundle's two tags and its distance then appear
+below the bilayer's.
+
+**What the third layer adds to a bilayer**
+
+| Part | Elements | Tag | Fibre |
+|---|---|---|---|
+| Third layer | a copy of every triangle, moved out from the epicardium along the same normals by the distance (0.1 mm by default) | the bundle tag (10) on the bundle, the rest tag (0) elsewhere | `fibre_bb` on the bundle, `fibre_epi` elsewhere |
+| Lines | one more `Ln` per node, joining its epicardial copy to its third-layer copy | the line tag | the line's own direction |
+
+- **Order:** points are endocardium, epicardium, then the third layer (node
+  *i*, *i* + *n*, *i* + 2*n*). Elements are the triangles of the three
+  layers in that order, then the endocardium-epicardium lines, then the
+  epicardium-third-layer lines. This is the order of the published files.
+- **Distance:** measured from the epicardium, so the third layer follows a
+  variable thickness and is never inside the wall. Without a thickness field
+  it lies at 0.2 mm from the endocardium, as in the published models.
+- **The rest of the third layer** is there only to keep the layer whole. Its
+  region (tag 0 by default) must be given properties in the simulation like
+  every other. Clashing tags are reported before writing.
+- **Left atrium only.** The bundle's right-atrial part and the part that
+  joins the two atria are not written: they need a biatrial mesh.
 
 ## Checks before writing
 

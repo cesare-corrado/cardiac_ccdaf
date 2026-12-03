@@ -256,7 +256,10 @@ not unit length are normalised in the file, never in the mesh.
 A **bilayer** (see [Export](user-guide/export.md#bilayer)) writes twice the
 nodes (the endocardial layer, then its copy), the triangles of both layers,
 then one `Ln` line element per node (`Ln i i+n tag`), with a fibre-only
-`.lon` in the same element order.
+`.lon` in the same element order. With [Bachmann's
+bundle](user-guide/export.md#bachmanns-bundle-in-a-bilayer) it writes three times the
+nodes, the triangles of three layers, then the two line sets (`Ln i i+n`,
+then `Ln i+n i+2n`).
 
 ## Segmentation images — `.nii` / `.nii.gz`
 

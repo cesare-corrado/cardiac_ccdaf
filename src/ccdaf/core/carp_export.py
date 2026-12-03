@@ -50,6 +50,26 @@ published models).
   on every line, which is the same only when the line region is
   isotropic.
 
+Bachmann's bundle
+-----------------
+A left atrium that also carries Bachmann's bundle (``bb`` and
+``fibre_bb``, from Actions > Bachmann's bundle) can add a third layer, as in
+the published left-atrial bilayer models: a full copy of the surface moved
+a further :attr:`CarpExportOptions.bundle_gap_mm` (0.1 mm) out from the
+epicardium along the same normals, so it follows a variable thickness and
+is never inside the wall.
+
+* Points: endocardium, epicardium, then the third layer, in the same order.
+* Elements: the endocardial, epicardial and third-layer triangles, then the
+  endocardium-epicardium lines, then the epicardium-third-layer lines.
+* Tags: on the third layer :attr:`CarpExportOptions.bundle_tag` (10, as
+  published) where the bundle is and :attr:`CarpExportOptions.bundle_rest_tag`
+  (0) elsewhere; both line sets carry the line tag. The rest of the third
+  layer is there only to keep the layer whole: its region must be given
+  properties in the simulation like every other.
+* Fibres: ``fibre_bb`` on the bundle, ``fibre_epi`` on the rest of the
+  third layer, and each line its own direction.
+
 Region tags
 -----------
 The tag column is **always written**. With no array chosen every element is
@@ -246,6 +266,13 @@ class CarpExportOptions:
     #: Tag written for the septal insulation (``septal_insulation`` 1), over
     #: the region tag; ``None`` leaves them their region's tag.
     insulation_tag: Optional[int] = None
+    #: Add Bachmann's bundle as a third layer (see the module notes).
+    #: Needs a bilayer and the cell fields ``bb`` and ``fibre_bb``.
+    bundle: bool = False
+    #: Distance from the epicardium to the third layer, in mm.
+    bundle_gap_mm: float = 0.1
+    bundle_tag: int = 10
+    bundle_rest_tag: int = 0
 
     @property
     def prefix(self) -> Path:
@@ -280,6 +307,15 @@ class CarpExportOptions:
         for tag in (self.band_tag, self.insulation_tag):
             if tag is not None and tag < 0:
                 raise ValueError("Tags cannot be negative.")
+        if self.bundle:
+            if not self.bilayer:
+                raise ValueError("Bachmann's bundle is a third layer of a bilayer.")
+            if not self.bundle_gap_mm > 0.0:
+                raise ValueError("The distance to the bundle layer must be greater than 0.")
+            if self.bundle_tag < 0 or self.bundle_rest_tag < 0:
+                raise ValueError("Tags cannot be negative.")
+            if self.bundle_tag == self.bundle_rest_tag:
+                raise ValueError("The bundle and the rest of its layer need different tags.")
 
 
 @dataclass
@@ -427,6 +463,25 @@ def bilayer_availability(dataset) -> Tuple[bool, str]:
     return True, "Write an endocardial and an epicardial layer joined by lines."
 
 
+#: The cell fields the third layer reads: 1 on Bachmann's bundle, and its fibre.
+BUNDLE_FIELDS: Tuple[str, str] = ("bb", "fibre_bb")
+
+
+def bundle_availability(dataset) -> Tuple[bool, str]:
+    """Whether *dataset* can be written as a bilayer with Bachmann's bundle
+    as a third layer, and if not, why."""
+    ok, why = bilayer_availability(dataset)
+    if not ok:
+        return ok, why
+    if any(n not in dataset.cell_data for n in BUNDLE_FIELDS):
+        return False, ("Draw Bachmann's bundle first (Actions > Bachmann's "
+                       "bundle…).")
+    on = np.asarray(dataset.cell_data[BUNDLE_FIELDS[0]]) > 0
+    if not on.any():
+        return False, "The bb field marks no triangle."
+    return True, "Add Bachmann's bundle as a third layer."
+
+
 def _unit_rows(vectors: np.ndarray, name: str) -> Tuple[np.ndarray, int]:
     vectors = np.asarray(vectors, dtype=float)
     norms = np.linalg.norm(vectors, axis=1)
@@ -487,10 +542,19 @@ def write_bilayer(dataset, options: CarpExportOptions, *,
             f"{n_nodes - len(used)} nodes are in no triangle; their lines "
             "join nodes no triangle uses.")
 
+    if options.bundle:
+        ok, why = bundle_availability(dataset)
+        if not ok:
+            raise ValueError(why)
     endo_pts = np.asarray(dataset.points, dtype=float)
     offset = thickness / float(options.mm_per_unit)
-    epi_pts = endo_pts + _outward_normals(dataset) * offset[:, None]
-    points = np.vstack([endo_pts, epi_pts]) * float(options.scale)
+    normals = _outward_normals(dataset)
+    epi_pts = endo_pts + normals * offset[:, None]
+    layers = [endo_pts, epi_pts]
+    if options.bundle:
+        layers.append(epi_pts + normals * (float(options.bundle_gap_mm)
+                                           / float(options.mm_per_unit)))
+    points = np.vstack(layers) * float(options.scale)
     extent = float((points.max(axis=0) - points.min(axis=0)).max())
     low, high = PLAUSIBLE_EXTENT_UM
     if not low <= extent <= high:
@@ -506,7 +570,19 @@ def write_bilayer(dataset, options: CarpExportOptions, *,
     if int(options.line_tag) in set(np.unique(np.r_[endo_tags, epi_tags])):
         notes.append(f"The line tag {options.line_tag} is also a triangle "
                      "tag: the lines would share that region's properties.")
-    if max(int(epi_tags.max()), int(options.line_tag)) > MAX_TAG:
+    bb_tags = None
+    if options.bundle:
+        on = np.asarray(dataset.cell_data[BUNDLE_FIELDS[0]]) > 0
+        bb_tags = np.where(on, int(options.bundle_tag), int(options.bundle_rest_tag))
+        used_tags = set(np.unique(np.r_[endo_tags, epi_tags]).tolist()) | {int(options.line_tag)}
+        for t, what in ((int(options.bundle_tag), "bundle"),
+                        (int(options.bundle_rest_tag), "rest of the bundle layer")):
+            if t in used_tags:
+                notes.append(f"The {what} tag {t} is also a tag of the bilayer: "
+                             "they would share that region's properties.")
+    top = max(int(epi_tags.max()), int(options.line_tag),
+              *(() if bb_tags is None else (int(bb_tags.max()),)))
+    if top > MAX_TAG:
         notes.append(f"A tag is above {MAX_TAG}. Older CARP versions store the "
                      f"tag as 0 to {MAX_TAG}, and will not read it.")
 
@@ -514,28 +590,44 @@ def write_bilayer(dataset, options: CarpExportOptions, *,
     f_epi, n2 = _unit_rows(dataset.cell_data[BILAYER_FIBRES[1]], BILAYER_FIBRES[1])
     lines = epi_pts - endo_pts
     f_line = lines / np.linalg.norm(lines, axis=1, keepdims=True)
+    f_layers = [f_endo, f_epi]
+    tri_tags = [endo_tags, epi_tags]
+    if options.bundle:
+        f_bb = np.asarray(dataset.cell_data[BUNDLE_FIELDS[1]], dtype=float)
+        if f_bb.shape != (n_tri, 3):
+            raise ValueError(f"'{BUNDLE_FIELDS[1]}' is not one 3-vector per triangle.")
+        f_bb_on, n3 = _unit_rows(f_bb[on], BUNDLE_FIELDS[1])
+        f_third = f_epi.copy()
+        f_third[on] = f_bb_on
+        n2 += n3
+        f_layers.append(f_third)
+        tri_tags.append(bb_tags)
+    n_layers = len(layers)
+    n_lines = (n_layers - 1) * n_nodes
 
     points_path, elements_path, fibres_path = options.paths()
-    n_elements = 2 * n_tri + n_nodes
+    n_elements = n_layers * n_tri + n_lines
     if not dry_run:
         with open(points_path, "w") as handle:
             handle.write(f"{len(points)}\n")
             np.savetxt(handle, points, fmt=_BILAYER_POINT_FORMAT)
         with open(elements_path, "w") as handle:
             handle.write(f"{n_elements}\n")
-            np.savetxt(handle, np.column_stack([tri, endo_tags]), fmt="Tr %d %d %d %d")
-            np.savetxt(handle, np.column_stack([tri + n_nodes, epi_tags]),
-                       fmt="Tr %d %d %d %d")
+            for k, tags_k in enumerate(tri_tags):
+                np.savetxt(handle, np.column_stack([tri + k * n_nodes, tags_k]),
+                           fmt="Tr %d %d %d %d")
             ids = np.arange(n_nodes)
-            np.savetxt(handle, np.column_stack([ids, ids + n_nodes,
-                                                np.full(n_nodes, int(options.line_tag))]),
-                       fmt="Ln %d %d %d")
+            for k in range(n_layers - 1):
+                np.savetxt(handle, np.column_stack([ids + k * n_nodes, ids + (k + 1) * n_nodes,
+                                                    np.full(n_nodes, int(options.line_tag))]),
+                           fmt="Ln %d %d %d")
         with open(fibres_path, "w") as handle:
             handle.write("1\n")
-            np.savetxt(handle, np.vstack([f_endo, f_epi, f_line]), fmt=_FIBRE_FORMAT)
+            np.savetxt(handle, np.vstack(f_layers + [f_line] * (n_layers - 1)),
+                       fmt=_FIBRE_FORMAT)
 
     counts: Dict[int, int] = {}
-    for values in (endo_tags, epi_tags, np.full(n_nodes, int(options.line_tag))):
+    for values in (*tri_tags, np.full(n_lines, int(options.line_tag))):
         for v, c in zip(*np.unique(values, return_counts=True)):
             counts[int(v)] = counts.get(int(v), 0) + int(c)
     return CarpExportResult(
@@ -612,6 +704,7 @@ __all__ = [
     "ELEMENT_CODE", "DEFAULT_SCALE", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
     "has_insulation", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
     "BILAYER_FIBRES", "bilayer_availability", "write_bilayer",
+    "BUNDLE_FIELDS", "bundle_availability",
     "PLACEHOLDER_FIBRE", "MAX_TAG", "DEFAULT_TAG", "MIN_FIBRE_NORM",
     "PLAUSIBLE_EXTENT_UM",
     "SUFFIXES", "region_fields", "direction_fields", "availability",

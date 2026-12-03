@@ -427,6 +427,48 @@ the fibres still differ in two ways:
   differ by a median of about 28°, so with the original coordinates and the
   Zenodo average the fibres differ from that pipeline's by 24° to 31°.
 
+### Bachmann's bundle on a left atrium
+
+**Actions > Bachmann's bundle…** draws the bundle on a left atrium given as
+a surface alone, with its UAC and its LAA tagged, for the third layer of a
+CARP bilayer (see [Export](export.md#bachmanns-bundle-in-a-bilayer)). On a
+volume holding both atria the bundle comes from **Atrial fibres** instead
+(see [Both atria, and Bachmann's bundle](#both-atria-and-bachmanns-bundle)).
+
+A left atrium alone has no SVC, so the band starts where the bundle enters
+the LA:
+
+1. **The entry**: by default the LA body node nearest α 0.14, β 0.65 on the
+   flat map. That is the median of where the band from the SVC entered the
+   LA on 11 hearts whose volume held both atria. **Pick entry** takes the
+   node nearest a click on the LA body instead; **Automatic** goes back to
+   the default. The entry is marked in magenta.
+2. **The path**: the shortest path over the surface from the entry to the
+   LAA's ring.
+3. **The band**: the triangles within 4.3 mm of the path (half of 8.6 mm),
+   over the surface and in 3D, in one piece.
+4. **Its fibres**: one Laplace problem on the band, held along the path at
+   the share of its length travelled from the entry; the fibre is the
+   gradient, in the plane of each triangle.
+
+**Draw band** writes the cell fields `bb` (1 in the band) and `fibre_bb`
+(its fibre; empty elsewhere). The window stays open, so the entry can be
+moved and the band drawn again.
+
+**The band on a left atrium alone, against the band on the same 11 hearts with both atria**
+
+| Path from the default entry | Hearts | Band inside the biatrial band | Fibres, median angle |
+|---|---|---|---|
+| the same path (within 2 mm on average) | 5 | 72 to 92% | 5° to 9° |
+| another path, 3 to 10 mm away on average | 5 | 12 to 61% | 13° to 26° |
+| far off (a heart whose tags put the SVC on the LA) | 1 | 0% | |
+
+Each heart was tested with the entry from the other 10 (leave one out).
+The biatrial band is itself a rule (the shortest path from the SVC), not a
+measured bundle, so this shows how the two rules agree, not how either
+matches the anatomy. When the default entry lands away from where you know
+the bundle enters, pick it.
+
 ### Fibres in a volume
 
 On an atrial volume with volume UAC (see [Volumes](#volumes)), **Actions >
