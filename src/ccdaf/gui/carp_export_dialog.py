@@ -17,7 +17,8 @@ from typing import Optional
 from PyQt5 import QtCore, QtWidgets
 
 from ccdaf.core.carp_export import (
-    BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG, default_scale, DEFAULT_TAG,
+    BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG,
+    DEFAULT_INSULATION_TAG, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
     FIBRE_FIELDS, PLACEHOLDER_FIBRE, SHEET_FIELDS, SUFFIXES,
     bilayer_availability, direction_fields, has_band, region_fields, write_carp,
 )
@@ -133,6 +134,29 @@ class CarpExportDialog(QtWidgets.QDialog):
         else:
             self.chk_band.hide()
             self.spn_band.hide()
+
+        # The septal insulation: the elements that keep the atria apart
+        # outside Bachmann's bundle, with a tag of their own.
+        self.chk_insulation = QtWidgets.QCheckBox("Septal insulation as tag")
+        self.spn_insulation = QtWidgets.QSpinBox()
+        self.spn_insulation.setRange(0, 9999)
+        self.spn_insulation.setValue(DEFAULT_INSULATION_TAG)
+        self.spn_insulation.setMaximumWidth(90)
+        tip = ("Write the layer that insulates the atria from each other "
+               f"outside Bachmann's bundle (the cell field {INSULATION_FIELD}) "
+               "with this tag, over the region tag. Give it a near-zero "
+               "conductivity in the simulation.")
+        self.chk_insulation.setToolTip(tip)
+        self.spn_insulation.setToolTip(tip)
+        if has_insulation(dataset):
+            self.chk_insulation.setChecked(True)
+            form.addWidget(self.chk_insulation, row, 0, 1, 2)
+            form.addWidget(self.spn_insulation, row, 2)
+            row += 1
+            self.chk_insulation.toggled.connect(self.spn_insulation.setEnabled)
+        else:
+            self.chk_insulation.hide()
+            self.spn_insulation.hide()
 
         form.addWidget(QtWidgets.QLabel("fibres"), row, 0)
         self.cmb_fibre = QtWidgets.QComboBox()
@@ -282,6 +306,9 @@ class CarpExportDialog(QtWidgets.QDialog):
             line_tag=self.spn_line_tag.value(),
             band_tag=(self.spn_band.value() if has_band(self._dataset)
                       and self.chk_band.isChecked() else None),
+            insulation_tag=(self.spn_insulation.value()
+                            if has_insulation(self._dataset)
+                            and self.chk_insulation.isChecked() else None),
         )
 
     def result(self) -> Optional[CarpExportResult]:

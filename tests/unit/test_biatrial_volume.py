@@ -289,3 +289,53 @@ def test_each_atrium_s_fibres_use_its_own_endocardium(monkeypatch):
     volume_fibres._compute_both(block, None, None, 8.6)
     from ccdaf.core.surface_labels import RA_ENDO
     assert seen == [LA_ENDO, RA_ENDO]               # the LA first, then the RA
+
+
+def _two_blocks():
+    """Two atria side by side in x, sharing the plane x = 3, and a strip
+    of tetrahedra at y < 1 across that plane standing in for the band."""
+    grid = pv.ImageData(dimensions=(7, 5, 4)).triangulate().cast_to_unstructured_grid()
+    centre = grid.cell_centers().points
+    owner = np.where(centre[:, 0] < 3.0, -1, 1)
+    band = (centre[:, 1] < 1.0) & (np.abs(centre[:, 0] - 3.0) < 1.0)
+    return grid, owner, band
+
+
+def test_the_insulation_leaves_the_band_as_the_only_bridge():
+    grid, owner, band = _two_blocks()
+    tets = tetrahedra(grid)
+    ins, notes = volume_fibres.septal_insulation(grid, owner, band)
+    assert ins.any() and np.all(owner[ins] < 0) and not np.any(ins & band)
+    # one layer: only the LA tetrahedra holding a node of the shared plane
+    on_plane = np.isclose(grid.points[:, 0], 3.0)
+    assert np.array_equal(ins, (owner < 0) & on_plane[tets].any(1) & ~band)
+    n = grid.n_points
+    assert volume_fibres.bridged(tets, owner, np.ones(len(tets), bool), n)
+    assert volume_fibres.bridged(tets, owner, ~ins, n)
+    assert not volume_fibres.bridged(tets, owner, ~ins & ~band, n)
+    assert notes[0].startswith("Septal insulation:") and len(notes) == 1
+
+
+def test_without_a_band_the_insulation_says_the_atria_are_apart():
+    grid, owner, band = _two_blocks()
+    _ins, notes = volume_fibres.septal_insulation(grid, owner, np.zeros_like(band))
+    assert "do not meet at all" in notes[-1]
+
+
+def test_the_export_writes_the_insulation_under_the_band():
+    from ccdaf.core import carp_export as ce
+    slab, _s, _l = _slab()
+    band = np.zeros(slab.n_cells, np.int32)
+    band[:7] = 1
+    ins = np.zeros(slab.n_cells, np.int32)
+    ins[5:12] = 1                                  # overlaps the band on 5, 6
+    slab.cell_data[ce.BAND_FIELD] = band
+    slab.cell_data[ce.INSULATION_FIELD] = ins
+    options = ce.CarpExportOptions(directory=".", name="x", region_field="elemTag",
+                                   band_tag=50, insulation_tag=51)
+    tags = ce._tags(slab, options, slab.n_cells, [])
+    assert np.all(tags[:7] == 50) and np.all(tags[7:12] == 51)
+    assert volume_fibres.INSULATION == ce.INSULATION_FIELD
+    options.insulation_tag = -1
+    with pytest.raises(ValueError):
+        options.validate()
