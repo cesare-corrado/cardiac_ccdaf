@@ -235,3 +235,15 @@ def test_the_files_share_one_prefix(tmp_path):
     assert options.existing() == []
     ce.write_carp(_tets(), options)
     assert len(options.existing()) == 3
+
+
+@pytest.mark.parametrize("factor, unit, scale", [
+    (1.0, "mm", 1000.0), (0.1, "cm", 10000.0), (1000.0, "µm", 1.0)])
+def test_the_default_scale_follows_the_mesh_units(factor, unit, scale):
+    """A heart-sized sphere in mm, cm and µm gets 1000, 10000 and 1."""
+    mesh = pv.Sphere(radius=45.0 * factor)
+    assert ce.default_scale(mesh) == (scale, unit)
+
+
+def test_without_a_mesh_the_default_scale_is_for_millimetres():
+    assert ce.default_scale(None) == (ce.DEFAULT_SCALE, "mm")

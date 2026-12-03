@@ -13,7 +13,7 @@ loaded, surface or volume.
 |---|---|
 | **directory** | Where the files go. **Browse…** picks it. |
 | **file name** | The prefix of all three files, without a suffix. |
-| **scale factor** | Point coordinates are multiplied by this. CARP works in micrometres, so a mesh in millimetres needs **1000**, the default. |
+| **scale factor** | Point coordinates are multiplied by this. CARP works in micrometres, so a mesh in millimetres needs **1000**. The dialog starts from the unit that makes the mesh heart-sized and shows it beside the box: **1000** for millimetres, **10000** for centimetres, **1** for micrometres. |
 | **region tag** | The cell array written as the `.elem` region column. Only whole-numbered arrays are offered, so `tissueTag` and `elemTag` qualify and a measured field does not. It starts on `tissueTag` when the mesh has one. With *(none)* the column is still written, as 0 for every element. |
 | **fibres** | The direction written to `.lon`, or the placeholder. Only the names the project treats as directions are offered (`fiber`, `fibre`, and the atrial `fibre_endo`, `fibre_epi`). |
 | **sheets** | A second direction per element (`sheet`), which makes the `.lon` header 2. It needs a fibre direction, so it stays greyed until one is chosen. |
@@ -46,6 +46,15 @@ Two things to know:
   Choosing *(none)* therefore writes 0 for every element, which is the region a
   simulation's default (normally healthy) properties sit in. A reader written
   for files without the column has to skip the last field of each row.
+
+### Bachmann's bundle
+
+On a volume whose atrial fibres drew Bachmann's bundle (the cell field
+`bb_band`, see [Both atria, and Bachmann's bundle](uac.md#both-atria-and-bachmanns-bundle)),
+the window shows **Bachmann's bundle as tag**, ticked, with a tag (50 by
+default). The band's elements are written with that tag over the region
+tag chosen above, so a simulation can give the bundle its own conductivity
+in a region of its own. Untick it to leave them their region's tag.
 
 ### Fibres
 
@@ -130,7 +139,7 @@ With `examples/AJR5d03295_myo_scar_lge_masked_lvonly.vtk` loaded and a
 `tissueTag` assigned (see [Tissue properties](tissue-properties.md)):
 
 1. **Export → Carp…**, choose a directory, name it `ventricle`.
-2. Leave the scale factor at 1000: the mesh is in millimetres.
+2. Leave the scale factor at 1000: the dialog sees that the mesh is in millimetres.
 3. Set **region tag** to `tissueTag` and **fibres** to `fiber`.
 
 That writes 66,819 nodes and 290,474 `Tt` elements, with the four tags from

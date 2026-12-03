@@ -293,15 +293,17 @@ def compute(grid, epicardium: str = FROM_ENDO, *, options=None,
                         on_status=on_status, should_stop=should_stop, rtol=rtol)
 
 
-def _sub_volume(grid, cells: np.ndarray, face_label, neighbour_tag: int
-                ) -> Tuple[pv.UnstructuredGrid, np.ndarray]:
+def _sub_volume(grid, cells: np.ndarray, face_label, neighbour_tag: int,
+                atrium: str = "") -> Tuple[pv.UnstructuredGrid, np.ndarray]:
     """The tetrahedra *cells* of *grid* as an atrium of their own, and the
     id in *grid* of each of its points.
 
     Its boundary keeps the labels *face_label* gives the faces of *grid*'s
     boundary; a face that was inside *grid* (where the other atrium
-    touches) is epicardium. A node shared with the rest of *grid* is
-    recorded as touching *neighbour_tag* (0: not recorded).
+    touches) is epicardium, and so is a face of the other atrium's
+    endocardium (where shared tissue went to *atrium* by nearness), as
+    when *atrium* is extracted alone. A node shared with the rest of
+    *grid* is recorded as touching *neighbour_tag* (0: not recorded).
     """
     sub = grid.extract_cells(cells)
     pid = np.asarray(sub.point_data["vtkOriginalPointIds"], dtype=np.int64)
@@ -309,6 +311,9 @@ def _sub_volume(grid, cells: np.ndarray, face_label, neighbour_tag: int
     origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
     tri = pid[origin[np.asarray(surface.faces).reshape(-1, 4)[:, 1:]]]
     labels = face_label(tri)
+    if atrium in SIGN:
+        other = RA_ENDO if atrium == "LA" else LA_ENDO
+        labels = np.where(labels == other, EPI, labels)
     mask = np.zeros(grid.n_points, dtype=np.int32)
     for key, bit in MASK_BITS.items():
         on = labels == key
@@ -339,10 +344,14 @@ def _tissue_tag(grid, atrium: str) -> int:
     return 0
 
 
-def _compute_both(grid, epicardium: str, *, options=None, on_status=None,
-                  should_stop=None, rtol: float = 1e-8) -> VolumeUac:
-    """Both atria, each on its own tetrahedra; see *Both atria*."""
-    t0 = time.time()
+def atrium_volumes(grid) -> Tuple[np.ndarray, Dict[str, Tuple[pv.UnstructuredGrid,
+                                                              np.ndarray, np.ndarray]]]:
+    """A volume holding both atria as two atria of their own.
+
+    Returns each tetrahedron's atrium (-1 LA, +1 RA, from its label) and,
+    per atrium, ``(volume, point ids in grid, cell ids in grid)``: its
+    tetrahedra with their boundary labelled as when that atrium is
+    extracted alone (see :func:`_sub_volume`)."""
     elem = np.asarray(grid.cell_data["elemTag"]).astype(int)
     owner = np.where(np.isin(elem, al.LA.values), SIGN["LA"], SIGN["RA"]).astype(np.int32)
     surface = boundary_surface(grid)
@@ -359,14 +368,75 @@ def _compute_both(grid, epicardium: str, *, options=None, on_status=None,
         found[inverse[:len(whole_tri)]] = whole_lab
         return found[inverse[len(whole_tri):]]
 
+    out = {}
+    for atrium, other in (("LA", "RA"), ("RA", "LA")):
+        cells = np.where(owner == SIGN[atrium])[0]
+        sub, pid = _sub_volume(grid, cells, face_label, _tissue_tag(grid, other),
+                               atrium)
+        out[atrium] = (sub, pid, cells)
+    return owner, out
+
+
+def own_values(grid, atrium: str, sub, pid: np.ndarray, cells: np.ndarray,
+               rtol: float = 1e-10) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """α, β and depth of *atrium* on the points of its own volume *sub*
+    (from :func:`atrium_volumes`), read from a biatrial *grid* with volume
+    UAC.
+
+    A node both atria share holds the LA's values. The RA's own are found
+    again exactly: in the RA's run those nodes were free (they lie on the
+    faces where the atria touch, its epicardium, with α and β carried from
+    the endocardium), so solving Laplace in each half of the RA with every
+    other node held at its value gives them back. Depth is 1 there for
+    both atria (each one's epicardium). With the epicardium's own UAC the
+    RA's values there were held instead, and this is an approximation."""
+    alpha = np.asarray(grid.point_data[ALPHA], dtype=float)[pid].copy()
+    beta = np.asarray(grid.point_data[BETA], dtype=float)[pid].copy()
+    depth = np.asarray(grid.point_data[DEPTH], dtype=float)[pid].copy()
+    if atrium == "LA":
+        return alpha, beta, depth
+    tets = tetrahedra(grid)
+    mine = np.zeros(grid.n_cells, dtype=bool)
+    mine[cells] = True
+    shared_mask = np.zeros(grid.n_points, dtype=bool)
+    shared_mask[np.intersect1d(np.unique(tets[mine]), np.unique(tets[~mine]))] = True
+    if not shared_mask.any():
+        return alpha, beta, depth
+    X = np.asarray(sub.points, dtype=float)
+    local = tetrahedra(sub)
+    shared = shared_mask[pid]
+    # Each tetrahedron's half, from its own β: below 0.5 is posterior, and
+    # where the halves meet at the cut β jumps from b to 1 - b.
+    posterior = np.asarray(grid.cell_data[BETA_TET], dtype=float)[cells] < 0.5
+    for side in (~posterior, posterior):           # posterior last: it wins
+        if not side.any():
+            continue
+        nodes, loc = np.unique(local[side], return_inverse=True)
+        loc = loc.reshape(-1, 4)
+        free = shared[nodes]
+        if not free.any() or free.all():
+            continue
+        held = np.where(~free)[0]
+        system = DirichletSystem(stiffness_matrix(X[nodes], loc), held)
+        a, _ = system.solve(alpha[nodes][held], rtol=rtol)
+        b, _ = system.solve(beta[nodes][held], rtol=rtol)
+        alpha[nodes[free]], beta[nodes[free]] = a[free], b[free]
+    depth[shared] = 1.0
+    return alpha, beta, depth
+
+
+def _compute_both(grid, epicardium: str, *, options=None, on_status=None,
+                  should_stop=None, rtol: float = 1e-8) -> VolumeUac:
+    """Both atria, each on its own tetrahedra; see *Both atria*."""
+    t0 = time.time()
+    owner, volumes = atrium_volumes(grid)
     tets = tetrahedra(grid)
     shared = np.intersect1d(np.unique(tets[owner == SIGN["LA"]]),
                             np.unique(tets[owner == SIGN["RA"]]))
     parts: Dict[str, VolumeUac] = {}
     subs = {}
-    for atrium, other in (("LA", "RA"), ("RA", "LA")):
-        cells = np.where(owner == SIGN[atrium])[0]
-        sub, pid = _sub_volume(grid, cells, face_label, _tissue_tag(grid, other))
+    for atrium in ("LA", "RA"):
+        sub, pid, cells = volumes[atrium]
         status = None if on_status is None else (
             lambda text, a=atrium: on_status(f"{a}: {text}"))
         parts[atrium] = _compute_one(sub, atrium, epicardium, options=options,
@@ -534,5 +604,6 @@ def written_names() -> Tuple[str, ...]:
 
 
 __all__ = ["ALPHA", "BETA", "DEPTH", "ALPHA_TET", "BETA_TET", "ATRIUM_TET",
+           "atrium_volumes", "own_values",
            "FROM_ENDO", "OWN", "VolumeUacError", "VolumeUac", "availability",
            "compute", "write", "written_names"]

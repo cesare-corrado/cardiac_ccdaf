@@ -446,9 +446,6 @@ window: the endocardial and the epicardial atlas are both used.
    on one surface has no direction through the wall of its own and takes
    its neighbours' sheet.
 
-A volume holding both atria gets no fibres yet: extract each atrium and
-compute its fibres there.
-
 They are written as the cell fields `fiber` and `sheet`, the names of the
 ventricular fibres, so **Export > Carp** writes them as they are and the
 visualisation panel draws them.
@@ -458,3 +455,59 @@ through the wall. On one four-chamber left atrium: median 29°, 90% 69°.
 Neighbouring tetrahedra differ by a median 7°, about as smooth as the
 atlas itself: on the two surfaces, neighbouring triangles differ by a
 median 10° and 12°.
+
+#### Both atria, and Bachmann's bundle
+
+On a volume holding both atria, with its volume UAC (see
+[Both atria](#both-atria)), each atrium gets its fibres as above, on its
+own tetrahedra and with its own coordinates, exactly as when it is
+extracted alone. Where the atria share nodes, those hold the LA's α and β;
+the RA's own are found again for its fibres.
+
+Then **Bachmann's bundle** (BB) gets fibres of its own. BB carries
+activation from the right atrium to the left: it runs from the RA at the
+superior vena cava, across the groove between the atria, and along the
+anterior wall of the LA to the base of its appendage (Wachter et al. 2015;
+Labarthe et al. 2014). The atlas cannot give its fibres, which cross from
+one atrium's coordinates to the other's. Four-chamber segmentations tag a
+much larger sheet of wall "BB" (18% of the volume on one heart), which
+stops short of the appendage, so the band is drawn from the anatomy:
+
+1. **Its path**: the shortest path over the outer epicardium from the SVC's
+   ring to the LAA's ring (where each region meets its atrium's body). So
+   the SVC and LAA regions must be tagged.
+2. **The band**: the tetrahedra under an 8.6 mm wide strip along that path,
+   no deeper than 4.3 mm from it: a bundle under the epicardium.
+3. **Its fibres**: they follow the path. One Laplace problem inside the
+   band, held along the path at the distance travelled from the SVC end,
+   gives the direction, turned into the plane of the wall.
+
+Outside the band the fibres are the atlas', unchanged. The band is written
+as the cell field `bb_band` (1 in the band); `elemTag` is not changed, so
+BB keeps its tag. **Export > Carp** can write the band with a tag of its
+own (see [Export](export.md#bachmanns-bundle)), so a simulation can give it
+its own conductivity. The report says how long the band is, how many
+tetrahedra it holds and how much of it lies in the tissue tagged BB.
+
+**Bachmann's bundle on 11 four-chamber hearts**
+
+| | Range over the hearts |
+|---|---|
+| Path, SVC to LAA | 39 to 85 mm |
+| Band | 1.7 to 3.5% of the volume; 4 to 31% of it in the tissue tagged BB |
+| Fibres along the band, from the path's direction | median 5 to 8°; 4 to 12% of the band more than 45° off |
+| Time for both atria and the band | 13 to 38 s |
+
+Outside the band, each atrium's fibres are those it gets when extracted
+and computed alone, wherever the two atria were labelled the same way: on
+7 of the hearts, all but at most 0.2% of the tetrahedra agree within 5°.
+On the other 4 (0.4 to 8% of one atrium), labelling both atria together
+gives a slightly different rim than labelling that atrium alone, so the
+depth, and with it the fibres, differ next to that rim. On 2 of them the
+valve rims needed closing together and not alone (see
+[Gaps in a valve's rim](atrial-surfaces.md#gaps-in-a-valves-rim)); on a
+third, 135 faces were epicardium alone and rim together.
+
+The fibres stray from the path at the band's two ends, where it reaches
+half its width beyond the path into the SVC and LAA rings, and where the
+path dips into the groove between the atria and runs through the wall.

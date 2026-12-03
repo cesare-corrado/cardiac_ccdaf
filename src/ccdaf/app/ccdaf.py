@@ -2640,13 +2640,18 @@ class CCDAF(QtWidgets.QMainWindow):
         if self.plotter is None or self._mesh_actor is None:
             return
         alpha = self.vis_widget.surface_opacity()
+        # Depth peeling only when the slider asks for see-through. The fibre
+        # fade alone does without it: the fibres are opaque, so one
+        # translucent layer over them blends correctly, and on some displays
+        # peeling inside the Qt view drops the translucent surface entirely.
+        peel = alpha < 1.0
         # Shown fibres need the wall faded at least this much; a lower slider
         # setting still wins.
         if self.loader.kind == VOLUME and self.vis_widget.show_fibres():
             alpha = min(alpha, FIBRE_SURFACE_OPACITY)
         try:
             self._mesh_actor.prop.opacity = alpha
-            if alpha < 1.0:
+            if peel:
                 self.plotter.enable_depth_peeling()
             else:
                 self.plotter.disable_depth_peeling()
