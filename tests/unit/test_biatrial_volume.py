@@ -203,7 +203,7 @@ def test_the_ra_gets_its_own_values_back_on_shared_nodes():
     block.point_data[vu.ALPHA] = alpha
     block.point_data[vu.BETA] = truth.copy()
     block.point_data[vu.DEPTH] = np.zeros(block.n_points)
-    block.cell_data[vu.BETA_TET] = np.full(block.n_cells, 0.2)   # posterior
+    block.cell_data[vu.ALPHA_TET] = np.full(block.n_cells, 0.2)  # lateral half
     _owner, volumes = vu.atrium_volumes(block)
     sub, pid, cells = volumes["RA"]
     a, _b, d = vu.own_values(block, "RA", sub, pid, cells)
@@ -275,6 +275,7 @@ def test_each_atrium_s_fibres_use_its_own_endocardium(monkeypatch):
     block.point_data[vu.ALPHA] = np.zeros(block.n_points)
     block.point_data[vu.BETA] = np.zeros(block.n_points)
     block.point_data[vu.DEPTH] = np.zeros(block.n_points)
+    block.cell_data[vu.ALPHA_TET] = np.full(block.n_cells, 0.2)
     block.cell_data[vu.BETA_TET] = np.full(block.n_cells, 0.2)
     seen = []
 

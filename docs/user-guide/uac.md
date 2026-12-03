@@ -289,10 +289,12 @@ contact is kept through a remesh that keeps the interface.
 
 1. The surface UAC are computed on the endocardium, exactly as on a surface.
 2. The cut opens the atrium into a posterior and an anterior half, and on
-   the lateral and septal lines β jumps from b to 1 − b. Each tetrahedron
-   takes the half of the endocardium behind it, and the two halves are
-   solved separately, so the jump is kept through the wall instead of being
-   averaged.
+   the lateral and septal lines β jumps from b to 1 − b (on the right
+   atrium: a lateral and a septal half, and on the lines from the venae
+   cavae to the valve α jumps from a to 1 − a). Each tetrahedron takes the
+   half of the endocardium behind it, and the two halves are solved
+   separately, so the jump is kept through the wall instead of being
+   averaged. α and β follow each atrium's convention, as on a surface.
 3. In each half, one Laplace problem per coordinate carries α and β from the
    endocardium into the wall, with no condition on the rims or between the
    halves.
