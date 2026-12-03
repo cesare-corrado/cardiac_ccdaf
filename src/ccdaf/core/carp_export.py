@@ -78,6 +78,24 @@ ELEMENT_CODE: Dict[int, str] = {3: "Tr", 4: "Tt"}
 #: CARP expects micrometres; a mesh in millimetres needs this factor.
 DEFAULT_SCALE = 1000.0
 
+
+def default_scale(dataset) -> Tuple[float, str]:
+    """The scale factor that takes *dataset* to micrometres, and its unit.
+
+    The unit is the one that makes the mesh heart-sized (see
+    :func:`ccdaf.core.orifice_labels.guess_unit`): a mesh in millimetres
+    gets 1000, one in centimetres 10000, one already in micrometres 1.
+    Without a mesh, millimetres are assumed.
+    """
+    if dataset is None or getattr(dataset, "n_points", 0) == 0:
+        return DEFAULT_SCALE, "mm"
+    from ccdaf.core.orifice_labels import UNITS, guess_unit
+    try:
+        unit = guess_unit(dataset)
+    except Exception:
+        return DEFAULT_SCALE, "mm"
+    return 1000.0 * UNITS[unit], unit
+
 #: Cell fields offered as fibres, and as sheets. Named rather than guessed
 #: from the component count: a displacement is also three numbers per
 #: element and is not a direction. Mirrors
@@ -124,6 +142,19 @@ _FIBRE_FORMAT = "%.6f"        # unit vectors, so six decimals is six digits
 # keep it to about 0.01 um. The extra digits are rounding of computed
 # positions, not measured data.
 _BILAYER_POINT_FORMAT = "%.8g"
+
+
+#: Cell field marking Bachmann's bundle (see
+#: :mod:`ccdaf.core.uac.volume_fibres`): 1 in the band.
+BAND_FIELD: str = "bb_band"
+#: The tag the band is written with by default.
+DEFAULT_BAND_TAG: int = 50
+
+
+def has_band(dataset) -> bool:
+    """Whether *dataset* carries a Bachmann's bundle band to tag."""
+    return (dataset is not None and BAND_FIELD in dataset.cell_data
+            and bool(np.any(np.asarray(dataset.cell_data[BAND_FIELD]))))
 
 
 def region_fields(dataset) -> List[str]:
@@ -193,6 +224,9 @@ class CarpExportOptions:
     mm_per_unit: float = 1.0
     epi_tag_offset: int = 100
     line_tag: int = 32
+    #: Tag written for the elements of Bachmann's bundle (``bb_band`` 1),
+    #: over the region tag; ``None`` leaves them their region's tag.
+    band_tag: Optional[int] = None
 
     @property
     def prefix(self) -> Path:
@@ -224,6 +258,8 @@ class CarpExportOptions:
                 raise ValueError("The wall thickness must be greater than 0.")
             if self.epi_tag_offset < 0 or self.line_tag < 0:
                 raise ValueError("Tags cannot be negative.")
+        if self.band_tag is not None and self.band_tag < 0:
+            raise ValueError("Tags cannot be negative.")
 
 
 @dataclass
@@ -308,6 +344,17 @@ def _directions(dataset, options: CarpExportOptions, n_elements: int,
 def _tags(dataset, options: CarpExportOptions, n_elements: int,
           notes: List[str]) -> Optional[np.ndarray]:
     """The ``.elem`` region column, or ``None``."""
+    tags = _region_tags(dataset, options, n_elements, notes)
+    if options.band_tag is not None and has_band(dataset):
+        band = np.asarray(dataset.cell_data[BAND_FIELD])
+        if band.ndim == 1 and band.shape[0] == n_elements:
+            tags = tags.copy()
+            tags[band != 0] = int(options.band_tag)
+    return tags
+
+
+def _region_tags(dataset, options: CarpExportOptions, n_elements: int,
+                 notes: List[str]) -> np.ndarray:
     if not options.region_field:
         notes.append(
             f"No region array was chosen, so every element is written with tag "
@@ -539,7 +586,7 @@ def write_carp(dataset, options: CarpExportOptions, *,
 
 
 __all__ = [
-    "ELEMENT_CODE", "DEFAULT_SCALE", "FIBRE_FIELDS", "SHEET_FIELDS",
+    "ELEMENT_CODE", "DEFAULT_SCALE", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
     "BILAYER_FIBRES", "bilayer_availability", "write_bilayer",
     "PLACEHOLDER_FIBRE", "MAX_TAG", "DEFAULT_TAG", "MIN_FIBRE_NORM",
     "PLAUSIBLE_EXTENT_UM",

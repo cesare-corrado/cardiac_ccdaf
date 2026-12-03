@@ -17,9 +17,9 @@ from typing import Optional
 from PyQt5 import QtCore, QtWidgets
 
 from ccdaf.core.carp_export import (
-    CarpExportOptions, CarpExportResult, DEFAULT_SCALE, DEFAULT_TAG,
+    BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG, default_scale, DEFAULT_TAG,
     FIBRE_FIELDS, PLACEHOLDER_FIBRE, SHEET_FIELDS, SUFFIXES,
-    bilayer_availability, direction_fields, region_fields, write_carp,
+    bilayer_availability, direction_fields, has_band, region_fields, write_carp,
 )
 from ccdaf.core.orifice_labels import UNITS, guess_unit
 from ccdaf.core.tissue_property import TISSUE_TAG
@@ -80,13 +80,16 @@ class CarpExportDialog(QtWidgets.QDialog):
         self.spn_scale = _ScaleSpin()
         self.spn_scale.setDecimals(6)
         self.spn_scale.setRange(1e-6, 1e9)
-        self.spn_scale.setValue(DEFAULT_SCALE)
+        scale, unit = default_scale(dataset)
+        self.spn_scale.setValue(scale)
         self.spn_scale.setMaximumWidth(140)
         self.spn_scale.setToolTip(
             "Point coordinates are multiplied by this. CARP works in "
-            "micrometres, so a mesh in millimetres needs 1000.")
+            "micrometres, so a mesh in millimetres needs 1000. The default "
+            "comes from the mesh's size.")
         scale_row.addWidget(self.spn_scale)
-        scale_row.addWidget(QtWidgets.QLabel("(CARP reads micrometres)"))
+        scale_row.addWidget(QtWidgets.QLabel(
+            f"(CARP reads micrometres; the mesh looks like {unit})"))
         scale_row.addStretch(1)
         form.addLayout(scale_row, row, 1, 1, 2)
         row += 1
@@ -108,6 +111,28 @@ class CarpExportDialog(QtWidgets.QDialog):
             f"as {DEFAULT_TAG}.")
         form.addWidget(self.cmb_region, row, 1, 1, 2)
         row += 1
+
+        # Bachmann's bundle, when the atrial fibres drew one: its elements
+        # can be written with a tag of their own, over the region tag.
+        self.chk_band = QtWidgets.QCheckBox("Bachmann's bundle as tag")
+        self.spn_band = QtWidgets.QSpinBox()
+        self.spn_band.setRange(0, 9999)
+        self.spn_band.setValue(DEFAULT_BAND_TAG)
+        self.spn_band.setMaximumWidth(90)
+        tip = ("Write the elements of Bachmann's bundle (the cell field "
+               f"{BAND_FIELD}) with this tag, over the region tag, so a "
+               "simulation can give the bundle its own conductivity.")
+        self.chk_band.setToolTip(tip)
+        self.spn_band.setToolTip(tip)
+        if has_band(dataset):
+            self.chk_band.setChecked(True)
+            form.addWidget(self.chk_band, row, 0, 1, 2)
+            form.addWidget(self.spn_band, row, 2)
+            row += 1
+            self.chk_band.toggled.connect(self.spn_band.setEnabled)
+        else:
+            self.chk_band.hide()
+            self.spn_band.hide()
 
         form.addWidget(QtWidgets.QLabel("fibres"), row, 0)
         self.cmb_fibre = QtWidgets.QComboBox()
@@ -255,6 +280,8 @@ class CarpExportDialog(QtWidgets.QDialog):
             mm_per_unit=mm,
             epi_tag_offset=self.spn_epi_offset.value(),
             line_tag=self.spn_line_tag.value(),
+            band_tag=(self.spn_band.value() if has_band(self._dataset)
+                      and self.chk_band.isChecked() else None),
         )
 
     def result(self) -> Optional[CarpExportResult]:

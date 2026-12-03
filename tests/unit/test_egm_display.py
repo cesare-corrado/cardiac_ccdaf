@@ -372,6 +372,9 @@ def test_fibres_keep_their_see_through_and_a_lower_slider_wins():
     host = _opacity_host(1.0, fibres=True, volume=True)
     app.CCDAF._apply_surface_opacity(host)
     assert host._mesh_actor.prop.opacity == pytest.approx(app.FIBRE_SURFACE_OPACITY)
+    # the fibre fade alone does not turn depth peeling on
+    host.plotter.disable_depth_peeling.assert_called_once()
+    host.plotter.enable_depth_peeling.assert_not_called()
     host = _opacity_host(0.1, fibres=True, volume=True)
     app.CCDAF._apply_surface_opacity(host)
     assert host._mesh_actor.prop.opacity == pytest.approx(0.1)

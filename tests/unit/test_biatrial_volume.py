@@ -110,12 +110,14 @@ def test_both_atria_are_refused_until_each_is_tagged(both):
     assert not ok and "RA tetrahedra carry no SVC" in why
 
 
-def test_fibres_are_refused_on_both_atria(both):
+def test_fibres_on_both_atria_need_their_volume_uac(both):
     grid = both.copy()
     grid.point_data[vu.ALPHA] = np.zeros(grid.n_points)
     grid.point_data[vu.DEPTH] = np.zeros(grid.n_points)
     ok, why = volume_fibres.availability(grid)
     assert not ok and why == volume_fibres.BOTH_ATRIA
+    grid.cell_data[vu.ATRIUM_TET] = np.ones(grid.n_cells, np.int32)
+    assert volume_fibres.availability(grid)[0]
 
 
 # -- each atrium on its own tetrahedra ------------------------------------
@@ -177,3 +179,113 @@ def test_the_second_atrium_s_openings_are_named_by_the_tags_it_came_with():
     assert vt.opening_names(tagged, None) == names
     tag_map.write(bar, None)
     assert vt.opening_names(bar, None) is None
+
+
+def test_the_ra_gets_its_own_values_back_on_shared_nodes():
+    """On shared nodes the grid holds the LA's values; the RA's own come
+    back from Laplace in each half of the RA, because in the RA's run they
+    were free nodes of a Laplace problem, as here."""
+    from ccdaf.core.laplace import DirichletSystem, stiffness_matrix
+    block, x = _block()
+    owner = np.where(x < 10, -1, 1)
+    tets = tetrahedra(block)
+    shared = np.intersect1d(np.unique(tets[owner == -1]), np.unique(tets[owner == 1]))
+    # The RA's run: held at its far end, free elsewhere (shared nodes too).
+    ra_nodes, loc = np.unique(tets[owner == 1], return_inverse=True)
+    X = np.asarray(block.points, float)
+    held = np.where(X[ra_nodes, 0] >= 18)[0]
+    u, _ = DirichletSystem(stiffness_matrix(X[ra_nodes], loc.reshape(-1, 4)), held).solve(
+        X[ra_nodes[held], 1] + 0.5 * X[ra_nodes[held], 2], rtol=1e-12)
+    truth = np.zeros(block.n_points)
+    truth[ra_nodes] = u
+    alpha = truth.copy()
+    alpha[shared] = 0.9                         # the LA's value, say
+    block.point_data[vu.ALPHA] = alpha
+    block.point_data[vu.BETA] = truth.copy()
+    block.point_data[vu.DEPTH] = np.zeros(block.n_points)
+    block.cell_data[vu.BETA_TET] = np.full(block.n_cells, 0.2)   # posterior
+    _owner, volumes = vu.atrium_volumes(block)
+    sub, pid, cells = volumes["RA"]
+    a, _b, d = vu.own_values(block, "RA", sub, pid, cells)
+    assert np.allclose(a, truth[pid], atol=1e-6)
+    assert np.all(d[np.isin(pid, shared)] == 1.0)
+    la, pla, cla = volumes["LA"]
+    assert np.array_equal(vu.own_values(block, "LA", la, pla, cla)[0], alpha[pla])
+
+
+# -- Bachmann's bundle ------------------------------------------------------
+def _slab():
+    """A wall 40 x 10 x 4 mm, in micrometres as the cohort is: the RA (SVC
+    at its left end) then the LA (LAA at its right end), the top face the
+    epicardium."""
+    slab = pv.ImageData(dimensions=(41, 11, 5), spacing=(1000.0,) * 3
+                        ).cast_to_unstructured_grid().triangulate()
+    x = np.asarray(slab.cell_centers().points)[:, 0] / 1000
+    slab.cell_data["elemTag"] = np.select(
+        [x < 3, x < 20, x < 37], [al.RA.regions["SVC"], al.RA.body, al.LA.body],
+        al.LA.regions["LAA"])
+    surface = volume_fibres.boundary_surface(slab)
+    top = np.asarray(surface.cell_centers().points)[:, 2] > 3900
+    labels = np.where(top, EPI, LA_ENDO)
+    return slab, surface, labels
+
+
+def test_the_band_runs_from_the_svc_to_the_laa():
+    slab, surface, labels = _slab()
+    bb = volume_fibres.bachmann_band(slab, surface, labels, band_mm=4.0)
+    X = np.asarray(slab.points) / 1000
+    assert X[bb.path[0], 0] <= 3 and X[bb.path[-1], 0] >= 37
+    c = np.asarray(slab.cell_centers().points) / 1000
+    assert bb.band.any() and np.all(np.abs(c[bb.band, 1] - X[bb.path, 1].mean()) <= 2.5)
+    # Along the band: the gradient of its own Laplace runs along x.
+    g = volume_fibres._band_direction(slab, bb)
+    g = g / np.linalg.norm(g, axis=1, keepdims=True)
+    assert np.median(np.abs(g[:, 0])) > 0.95
+
+
+def test_no_band_without_the_rings():
+    slab, surface, labels = _slab()
+    slab.cell_data["elemTag"] = np.full(slab.n_cells, al.LA.body)
+    bb = volume_fibres.bachmann_band(slab, surface, labels)
+    assert not bb.band.any() and "SVC and LAA" in bb.notes[0]
+
+
+def test_the_export_writes_the_band_with_its_own_tag():
+    from ccdaf.core import carp_export as ce
+    slab, _s, _l = _slab()
+    band = np.zeros(slab.n_cells, np.int32)
+    band[:7] = 1
+    slab.cell_data[ce.BAND_FIELD] = band
+    options = ce.CarpExportOptions(directory=".", name="x", region_field="elemTag",
+                                   band_tag=50)
+    tags = ce._tags(slab, options, slab.n_cells, [])
+    assert np.all(tags[:7] == 50)
+    assert np.array_equal(tags[7:], np.asarray(slab.cell_data["elemTag"])[7:])
+    options.band_tag = None
+    assert np.array_equal(ce._tags(slab, options, slab.n_cells, []),
+                          np.asarray(slab.cell_data["elemTag"]))
+    assert volume_fibres.BB_BAND == ce.BAND_FIELD
+
+
+def test_each_atrium_s_fibres_use_its_own_endocardium(monkeypatch):
+    """An atrium cut from a biatrial volume can hold a few faces of the
+    other's endocardium (shared tissue split by nearness): its fibres must
+    still be mapped on its own."""
+    block, x = _block()
+    block.point_data[vu.ALPHA] = np.zeros(block.n_points)
+    block.point_data[vu.BETA] = np.zeros(block.n_points)
+    block.point_data[vu.DEPTH] = np.zeros(block.n_points)
+    block.cell_data[vu.BETA_TET] = np.full(block.n_cells, 0.2)
+    seen = []
+
+    def one(grid, surface, labels, endo_key=None):
+        seen.append(endo_key)
+        n = grid.n_cells
+        return volume_fibres.VolumeFibres(fibre=np.zeros((n, 3)), sheet=np.zeros((n, 3)))
+
+    monkeypatch.setattr(volume_fibres, "_compute_one", one)
+    monkeypatch.setattr(volume_fibres, "bachmann_band", lambda *a, **k: volume_fibres.Band(
+        np.zeros(block.n_cells, bool), np.zeros(0, np.int64), 0.0, []))
+    volume_fibres._compute_both(block, None, None, 8.6)
+    from ccdaf.core.surface_labels import RA_ENDO
+    assert seen == [LA_ENDO, RA_ENDO]               # the LA first, then the RA

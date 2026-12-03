@@ -166,3 +166,11 @@ def test_controls_have_tooltips(qapp, tmp_path):
     for name in ("txt_dir", "btn_browse", "txt_name", "spn_scale", "cmb_region",
                  "cmb_fibre", "cmb_sheet", "lbl_preview", "btn_export"):
         assert getattr(dlg, name).toolTip().strip(), name
+
+
+def test_the_scale_starts_from_the_mesh_units(qapp, tmp_path):
+    grid = _grid()
+    grid.points *= 1000.0                     # the same mesh in micrometres
+    dlg = CarpExportDialog(grid, start_dir=str(tmp_path), default_name="mesh")
+    assert dlg.spn_scale.value() == pytest.approx(1.0)
+    assert _dialog(tmp_path).spn_scale.value() == pytest.approx(1000.0)

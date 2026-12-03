@@ -33,16 +33,56 @@ The steps
 Fibres are written as ``fiber`` and ``sheet`` on the tetrahedra, the
 names the ventricular fibres use, so the CARP export writes them as they
 are.
+
+Both atria, and Bachmann's bundle
+---------------------------------
+A volume holding both atria (see *Both atria* in
+:mod:`ccdaf.core.uac.volume`) is done one atrium at a time, each on its
+own tetrahedra with its own α, β and depth, exactly as that atrium alone.
+
+Then Bachmann's bundle (BB), the band of muscle that carries activation
+from the right atrium to the left, gets fibres of its own. The atlas
+cannot give them: they cross from one atrium's coordinates to the
+other's. Anatomically, BB runs from the right atrium at the superior vena
+cava, across the groove between the atria, along the anterior wall of the
+left atrium to the base of its appendage (Wachter et al. 2015, *Curr. Dir.
+Biomed. Eng.* 1: 409-412; Labarthe et al. 2014, *Europace* 16: iv21-iv29).
+Four-chamber segmentations tag a much larger sheet of wall "BB" and stop
+short of the appendage, so the band is drawn from the anatomy instead:
+
+1. **Its path**: the shortest path over the outer epicardium from the
+   SVC's ring (where the SVC region meets the RA body) to the LAA's ring
+   (where the LAA meets the LA body). Its ends are the anterior SVC
+   junction and the base of the appendage.
+2. **The band**: every tetrahedron whose nearest epicardial node lies
+   within half the band's width (:data:`BAND_MM`, about the width
+   Wachter et al. give) of the path, over the epicardium, and whose
+   centre is within half the width of the path: a bundle under the
+   epicardium, across the whole wall under the path. Without the second
+   condition the band reached deep into the septum where it crosses the
+   groove between the atria, and there its direction did not follow the
+   path (on one heart, 13% of the band more than 45° off, 8% with it).
+3. **Its fibres**: Laplace inside the band, held along the path at the
+   share of its length travelled from the SVC end; the fibre is the
+   gradient, turned into the plane of the wall (normal to the sheet). Held
+   along the whole path rather than at its two ends only, the direction
+   follows the path to its ends instead of fanning out there. The sheet
+   stays the direction through the wall.
+
+The band is written as the cell field ``bb_band`` (1 in it, 0 elsewhere);
+``elemTag`` is not changed. The CARP export can write it as a region tag
+of its own.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 import pyvista as pv
 from scipy.spatial import cKDTree
 
+from ccdaf.core.carp_export import BAND_FIELD
 from ccdaf.core.chamber_extract import _shared_faces
 from ccdaf.core.surface_labels import (
     EPI, LA_ENDO, LABEL_MASK_FIELD, RA_ENDO, face_labels_from_mask,
@@ -52,6 +92,10 @@ from ccdaf.core.uac import volume as vuac
 from ccdaf.core.volume_mesh import boundary_surface, is_volume, tetrahedra
 
 FIBRE, SHEET = "fiber", "sheet"
+#: Cell field: 1 in Bachmann's bundle, 0 elsewhere.
+BB_BAND = BAND_FIELD
+#: The band's width, mm.
+BAND_MM: float = 8.6
 
 
 @dataclass
@@ -64,9 +108,13 @@ class VolumeFibres:
     turn_deg: np.ndarray = field(default_factory=lambda: np.zeros(0))
     #: Tetrahedra with a flat depth that took their neighbours' sheet.
     filled: int = 0
+    #: Per tetrahedron, 1 in Bachmann's bundle (both atria only).
+    band: Optional[np.ndarray] = None
+    notes: List[str] = field(default_factory=list)
 
     def lines(self) -> List[str]:
-        out = [ln for r in self.reports for ln in r.lines()]
+        out = list(self.notes)
+        out += [ln for r in self.reports for ln in r.lines()]
         if len(self.turn_deg):
             q = np.percentile(self.turn_deg, [50, 90])
             out.append(f"Endocardial to epicardial fibre turn through the wall: "
@@ -78,9 +126,9 @@ class VolumeFibres:
 
 
 #: Why a volume holding both atria gets no fibres yet.
-BOTH_ATRIA = ("This volume holds both atria: fibres are not mapped on such a "
-              "volume yet. Extract each atrium (Actions > Extract chambers…) "
-              "and compute its fibres there.")
+BOTH_ATRIA = ("This volume holds both atria: compute their volume UAC first "
+              "(Actions > Compute UAC…), which says which atrium each "
+              "tetrahedron is in.")
 
 
 def availability(dataset) -> Tuple[bool, str]:
@@ -93,7 +141,7 @@ def availability(dataset) -> Tuple[bool, str]:
     if LABEL_MASK_FIELD not in grid.point_data:
         return False, "Label the atrial surfaces first."
     from ccdaf.core.volume_tags import endocardium_present
-    if len(endocardium_present(grid)) > 1:
+    if len(endocardium_present(grid)) > 1 and vuac.ATRIUM_TET not in grid.cell_data:
         return False, BOTH_ATRIA
     return True, ""
 
@@ -147,8 +195,10 @@ def blend(f_endo: np.ndarray, f_epi: np.ndarray, normal: np.ndarray,
     return _unit(f), np.degrees(np.abs(angle))
 
 
-def compute(grid) -> VolumeFibres:
-    """Fibres and sheets of an atrial volume with volume UAC.
+def compute(grid, band_mm: float = BAND_MM) -> VolumeFibres:
+    """Fibres and sheets of an atrial volume with volume UAC; on a volume
+    holding both atria, each atrium's and Bachmann's bundle (*band_mm*
+    wide).
 
     Raises ``ValueError`` (or the atlas' ``AtlasError``) saying why not."""
     grid = pv.wrap(grid)
@@ -159,9 +209,201 @@ def compute(grid) -> VolumeFibres:
     origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
     labels = face_labels_from_mask(
         surface, np.asarray(grid.point_data[LABEL_MASK_FIELD])[origin])
-    endo_key = LA_ENDO if np.any(labels == LA_ENDO) else RA_ENDO
     if np.any(labels == LA_ENDO) and np.any(labels == RA_ENDO):
-        raise ValueError(BOTH_ATRIA)
+        return _compute_both(grid, surface, labels, band_mm)
+    return _compute_one(grid, surface, labels)
+
+
+def _compute_both(grid, surface, labels, band_mm: float) -> VolumeFibres:
+    """Each atrium on its own tetrahedra, then the band."""
+    n = grid.n_cells
+    fibre = np.zeros((n, 3))
+    sheet = np.zeros((n, 3))
+    reports, turns, filled, notes = [], [], 0, []
+    _owner, volumes = vuac.atrium_volumes(grid)
+    for atrium in ("LA", "RA"):
+        sub, pid, cells = volumes[atrium]
+        a, b, d = vuac.own_values(grid, atrium, sub, pid, cells)
+        sub.point_data[vuac.ALPHA], sub.point_data[vuac.BETA] = a, b
+        sub.point_data[vuac.DEPTH] = d
+        sub_surface = boundary_surface(sub)
+        o = np.asarray(sub_surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+        part = _compute_one(sub, sub_surface, face_labels_from_mask(
+            sub_surface, np.asarray(sub.point_data[LABEL_MASK_FIELD])[o]),
+            endo_key=LA_ENDO if atrium == "LA" else RA_ENDO)
+        fibre[cells], sheet[cells] = part.fibre, part.sheet
+        reports += part.reports
+        turns.append(part.turn_deg)
+        filled += part.filled
+    bb = bachmann_band(grid, surface, labels, band_mm)
+    band = bb.band
+    notes += bb.notes
+    if band.any():
+        with np.errstate(all="ignore"):
+            along = _band_direction(grid, bb)
+            n_ = sheet[band]
+            f = _unit(along - np.sum(along * n_, 1, keepdims=True) * n_)
+        fibre[band] = f
+        # A nearly flat tetrahedron has no gradient of its own: it takes
+        # its neighbours' direction along the band.
+        if not np.isfinite(fibre).all():
+            _faces, a, b = _shared_faces(tetrahedra(grid))
+            _fill_from_neighbours(fibre, a, b)
+            n_ = sheet[band]
+            with np.errstate(all="ignore"):
+                f = _unit(fibre[band] - np.sum(fibre[band] * n_, 1, keepdims=True) * n_)
+            fibre[band] = np.where(np.isfinite(f).all(1, keepdims=True), f, fibre[band])
+            fibre[~np.isfinite(fibre).all(1)] = 0.0
+    return VolumeFibres(fibre=fibre, sheet=sheet, reports=reports,
+                        turn_deg=np.concatenate(turns) if turns else np.zeros(0),
+                        filled=filled, band=band.astype(np.int32), notes=notes)
+
+
+def _epicardium_graph(grid, surface, labels):
+    """The outer epicardium's nodes (ids in *grid*) and its edge graph."""
+    import scipy.sparse as sp
+    origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+    tri = origin[np.asarray(surface.faces).reshape(-1, 4)[:, 1:]][labels == EPI]
+    nodes, local = np.unique(tri, return_inverse=True)
+    local = local.reshape(-1, 3)
+    e = np.concatenate([local[:, [0, 1]], local[:, [1, 2]], local[:, [2, 0]]])
+    X = np.asarray(grid.points, dtype=float)[nodes]
+    w = np.maximum(np.linalg.norm(X[e[:, 0]] - X[e[:, 1]], axis=1), 1e-12)
+    g = sp.coo_matrix((w, (e[:, 0], e[:, 1])), shape=(len(nodes),) * 2).tocsr()
+    return nodes, g.maximum(g.T)
+
+
+def _ring(grid, region: int, body: int) -> np.ndarray:
+    """Nodes shared by tetrahedra labelled *region* and *body*."""
+    tets = tetrahedra(grid)
+    elem = np.asarray(grid.cell_data["elemTag"]).astype(int)
+    return np.intersect1d(np.unique(tets[elem == region]), np.unique(tets[elem == body]))
+
+
+@dataclass
+class Band:
+    """Bachmann's bundle, as :func:`bachmann_band` found it."""
+
+    band: np.ndarray                 # per tetrahedron, bool
+    path: np.ndarray                 # node ids, SVC end first
+    half_width: float                # mesh units
+    notes: List[str] = field(default_factory=list)
+
+
+def bachmann_band(grid, surface, labels, band_mm: float = BAND_MM) -> Band:
+    """Bachmann's bundle in a volume holding both atria (see the module
+    notes). Empty, with the reason in its notes, when it cannot be drawn."""
+    from scipy.sparse.csgraph import dijkstra
+    from ccdaf.core import atrial_labels as al
+    from ccdaf.core.orifice_labels import UNITS, guess_unit
+
+    band = np.zeros(grid.n_cells, dtype=bool)
+    none = np.zeros(0, dtype=np.int64)
+    nodes, g = _epicardium_graph(grid, surface, labels)
+    pos = np.full(grid.n_points, -1)
+    pos[nodes] = np.arange(len(nodes))
+    svc = pos[_ring(grid, al.RA.regions["SVC"], al.RA.body)]
+    laa = pos[_ring(grid, al.LA.regions["LAA"], al.LA.body)]
+    svc, laa = svc[svc >= 0], laa[laa >= 0]
+    if not len(svc) or not len(laa):
+        missing = " and ".join(n for n, r in (("SVC", svc), ("LAA", laa)) if not len(r))
+        return Band(band, none, 0.0, [f"No Bachmann's bundle: the {missing} ring "
+                                      "is not on the epicardium (tag the regions first)."])
+    dist, pred, _src = dijkstra(g, indices=svc, min_only=True,
+                                return_predecessors=True)
+    end = laa[np.argmin(dist[laa])]
+    if not np.isfinite(dist[end]):
+        return Band(band, none, 0.0, ["No Bachmann's bundle: no path over the "
+                                      "epicardium joins the SVC and the LAA."])
+    path = [end]
+    while pred[path[-1]] >= 0:
+        path.append(pred[path[-1]])
+    path = np.asarray(path[::-1])
+    mm = UNITS[guess_unit(grid)]
+    half = 0.5 * band_mm / mm
+    near = dijkstra(g, indices=path, min_only=True, limit=half) <= half
+    X = np.asarray(grid.points, dtype=float)
+    centres = X[tetrahedra(grid)].mean(1)
+    _d, j = cKDTree(X[nodes]).query(centres)
+    # Under the strip, and no deeper than half the width from the path: a
+    # bundle under the epicardium, not the septum beneath it where the
+    # band crosses the groove between the atria.
+    dense = _resample(X[nodes[path]], 0.25 * half)
+    reach, _k = cKDTree(dense).query(centres, distance_upper_bound=half)
+    band = near[j] & np.isfinite(reach)
+    # One piece: the one holding the path's ends.
+    if band.any():
+        from scipy.sparse.csgraph import connected_components
+        import scipy.sparse as sp
+        _f, a, b = _shared_faces(tetrahedra(grid))
+        both = band[a] & band[b]
+        cg = sp.coo_matrix((np.ones(int(both.sum())), (a[both], b[both])),
+                           shape=(grid.n_cells,) * 2)
+        _k, comp = connected_components(cg, directed=False)
+        keep = np.unique(comp[band & np.isin(j, path[[0, -1]])])
+        band &= np.isin(comp, keep)
+    length = float(dist[end]) * mm
+    notes = [f"Bachmann's bundle: a {band_mm:g} mm band along {length:.0f} mm "
+             f"of epicardium from the SVC to the LAA, {int(band.sum()):,} "
+             f"tetrahedra ({100 * band.mean():.1f}% of the volume)."]
+    share = _share_in_tag(grid, band, "BB")
+    if share is not None:
+        notes.append(f"{100 * share:.0f}% of the band lies in the tissue tagged "
+                     "BB, the rest beyond it.")
+    return Band(band, nodes[path], half, notes)
+
+
+def _resample(P: np.ndarray, step: float) -> np.ndarray:
+    """Points along the polyline *P* no more than *step* apart."""
+    out = [P[:1]]
+    for a, b in zip(P[:-1], P[1:]):
+        k = max(1, int(np.ceil(np.linalg.norm(b - a) / max(step, 1e-12))))
+        out.append(a + (b - a) * (np.arange(1, k + 1) / k)[:, None])
+    return np.concatenate(out)
+
+
+def _band_direction(grid, bb: Band) -> np.ndarray:
+    """Per tetrahedron of the band, the gradient of Laplace solved inside
+    it, held along the path at the distance travelled from its SVC end (as
+    a share of its length): the band's direction follows the path all the
+    way, with no fan at its ends."""
+    from ccdaf.core.laplace import DirichletSystem, stiffness_matrix
+    X = np.asarray(grid.points, dtype=float)
+    tets = tetrahedra(grid)[bb.band]
+    nodes, loc = np.unique(tets, return_inverse=True)
+    loc = loc.reshape(-1, 4)
+    step = np.linalg.norm(np.diff(X[bb.path], axis=0), axis=1)
+    along = np.r_[0.0, np.cumsum(step)] / max(step.sum(), 1e-12)
+    pos = np.searchsorted(nodes, bb.path)
+    on = (pos < len(nodes)) & (nodes[np.minimum(pos, len(nodes) - 1)] == bb.path)
+    held, order = np.unique(pos[on], return_index=True)
+    u, _ = DirichletSystem(stiffness_matrix(X[nodes], loc), held).solve(
+        along[on][order], rtol=1e-10)
+    return _depth_gradient(X[nodes], loc, u)
+
+
+def _share_in_tag(grid, band: np.ndarray, name: str) -> Optional[float]:
+    """The share of *band* in tissue the volume came tagged *name*."""
+    from ccdaf.core import tag_map
+    from ccdaf.core.chamber_extract import _SOURCE_TAG_MAP
+    if "sourceTag" not in grid.cell_data or _SOURCE_TAG_MAP not in grid.field_data \
+            or not band.any():
+        return None
+    named = tag_map.decode(str(np.asarray(grid.field_data[_SOURCE_TAG_MAP])[0]))
+    tags = [t for t, e in named.items() if e.name == name]
+    if not tags:
+        return None
+    src = np.asarray(grid.cell_data["sourceTag"]).astype(int)
+    return float(np.isin(src[band], tags).mean())
+
+
+def _compute_one(grid, surface, labels, endo_key: Optional[int] = None
+                 ) -> VolumeFibres:
+    """One atrium: see the module notes. *endo_key* names its endocardium:
+    an atrium cut from a volume holding both may have a few faces of the
+    other's (where shared tissue went to it by nearness)."""
+    if endo_key is None:
+        endo_key = LA_ENDO if np.any(labels == LA_ENDO) else RA_ENDO
 
     reports = []
     picked = []
@@ -238,11 +480,14 @@ def _fill_from_neighbours(v: np.ndarray, a: np.ndarray, b: np.ndarray,
 
 
 def write(grid, result: VolumeFibres):
-    """*grid* with ``fiber`` and ``sheet`` on its tetrahedra (in place)."""
+    """*grid* with ``fiber`` and ``sheet`` on its tetrahedra (in place), and
+    ``bb_band`` when the volume holds both atria."""
     grid.cell_data[FIBRE] = result.fibre
     grid.cell_data[SHEET] = result.sheet
+    if result.band is not None:
+        grid.cell_data[BB_BAND] = result.band
     return grid
 
 
-__all__ = ["FIBRE", "SHEET", "VolumeFibres", "availability", "blend",
-           "compute", "write"]
+__all__ = ["FIBRE", "SHEET", "BB_BAND", "BAND_MM", "Band", "VolumeFibres",
+           "availability", "bachmann_band", "blend", "compute", "write"]
