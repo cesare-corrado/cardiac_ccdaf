@@ -115,7 +115,7 @@ def test_every_ordered_pairing_survives(mesh, plotter):
 
 
 def _host(*, snake=False, selecting=False, clip=False, seeds=False, apex=False,
-          uvc=False, egm=False):
+          uvc=False, egm=False, bb=False):
     """Stand-in carrying just what ``_release_picker`` touches."""
     host = MagicMock()
     host.editor.snake_active = snake
@@ -128,6 +128,7 @@ def _host(*, snake=False, selecting=False, clip=False, seeds=False, apex=False,
     host._apex_picking = apex
     host._uvc_picking = uvc
     host._egm_picking = egm
+    host._bb_picking = bb
     return host
 
 
@@ -214,6 +215,7 @@ def test_release_without_tools_does_not_crash():
     host._apex_picking = False
     host._uvc_picking = False
     host._egm_picking = False
+    host._bb_picking = False
     assert CCDAF._release_picker(host) == []
 
 
@@ -363,6 +365,22 @@ def test_uvc_apex_picking_survives_taking_the_picker_for_itself():
     host = _host(uvc=True)
     assert CCDAF._release_picker(host, keep="uvc_apex") == []
     assert host._uvc_picking is True
+
+
+def test_bundle_entry_picking_is_stopped_and_its_button_put_back():
+    """The Bachmann's bundle window's entry pick is one more holder."""
+    from ccdaf.app.ccdaf import CCDAF
+    host = _host(bb=True)
+    assert CCDAF._release_picker(host) == ["bundle entry picking"]
+    assert host._bb_picking is False
+    host._bundle_dialog.uncheck_pick.assert_called_once()
+
+
+def test_bundle_entry_picking_survives_taking_the_picker_for_itself():
+    from ccdaf.app.ccdaf import CCDAF
+    host = _host(bb=True)
+    assert CCDAF._release_picker(host, keep="bb_entry") == []
+    assert host._bb_picking is True
 
 
 def test_electrode_picking_is_stopped_and_its_button_put_back():

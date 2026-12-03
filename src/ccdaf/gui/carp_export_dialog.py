@@ -20,7 +20,8 @@ from ccdaf.core.carp_export import (
     BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG,
     DEFAULT_INSULATION_TAG, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
     FIBRE_FIELDS, PLACEHOLDER_FIBRE, SHEET_FIELDS, SUFFIXES,
-    bilayer_availability, direction_fields, has_band, region_fields, write_carp,
+    bilayer_availability, bundle_availability, direction_fields, has_band,
+    region_fields, write_carp,
 )
 from ccdaf.core.orifice_labels import UNITS, guess_unit
 from ccdaf.core.tissue_property import TISSUE_TAG
@@ -29,6 +30,8 @@ from ccdaf.core.tissue_property import TISSUE_TAG
 NONE_ENTRY = None
 #: What the fibre box's bilayer entry carries.
 BILAYER_ENTRY = "__bilayer__"
+#: The bilayer with Bachmann's bundle as a third layer.
+BUNDLE_ENTRY = "__bilayer_bb__"
 #: The point field a bilayer takes its layer distance from.
 THICKNESS_FIELD = "thickness"
 
@@ -191,12 +194,19 @@ class CarpExportDialog(QtWidgets.QDialog):
         if can_bilayer:
             self.cmb_fibre.addItem("fibre_bilayer (fibre_endo + fibre_epi)",
                                    BILAYER_ENTRY)
+        can_bundle, bundle_why = bundle_availability(dataset)
+        if can_bundle:
+            self.cmb_fibre.addItem("fibre_bilayer + Bachmann's bundle (fibre_bb)",
+                                   BUNDLE_ENTRY)
         self.cmb_fibre.setToolTip(
             self.cmb_fibre.toolTip() + "\n\nfibre_bilayer writes the surface as "
             "an endocardial layer (fibre_endo) and a copy moved outwards by the "
             "point field 'thickness' (or 0.1 mm without it) as the epicardial "
             "layer (fibre_epi), with a line element joining each node to its "
-            "copy." + ("" if can_bilayer else f"\n({bilayer_why})"))
+            "copy." + ("" if can_bilayer else f"\n({bilayer_why})")
+            + "\n\nWith Bachmann's bundle, a third layer further out carries "
+            "the bundle (fibre_bb) and is joined to the epicardium by lines."
+            + ("" if can_bundle or not can_bilayer else f"\n({bundle_why})"))
         self.box_bilayer = QtWidgets.QWidget()
         bl = QtWidgets.QGridLayout(self.box_bilayer)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -224,6 +234,37 @@ class CarpExportDialog(QtWidgets.QDialog):
             "Layers apart by the point field 'thickness'." if has_field else
             "No 'thickness' point field: layers 0.1 mm apart.")
         bl.addWidget(self.lbl_thickness, 2, 0, 1, 3)
+
+        self.box_bundle = QtWidgets.QWidget()
+        bb = QtWidgets.QGridLayout(self.box_bundle)
+        bb.setContentsMargins(0, 0, 0, 0)
+        bb.addWidget(QtWidgets.QLabel("bundle tag"), 0, 0)
+        self.spn_bundle_tag = QtWidgets.QSpinBox()
+        self.spn_bundle_tag.setRange(0, 255)
+        self.spn_bundle_tag.setValue(10)
+        self.spn_bundle_tag.setToolTip("Tag of the third-layer triangles on Bachmann's bundle.")
+        bb.addWidget(self.spn_bundle_tag, 0, 1)
+        bb.addWidget(QtWidgets.QLabel("rest of the bundle layer tag"), 1, 0)
+        self.spn_bundle_rest = QtWidgets.QSpinBox()
+        self.spn_bundle_rest.setRange(0, 255)
+        self.spn_bundle_rest.setValue(0)
+        self.spn_bundle_rest.setToolTip(
+            "Tag of the third-layer triangles off the bundle. The layer is a "
+            "full copy of the surface; give this region its own properties.")
+        bb.addWidget(self.spn_bundle_rest, 1, 1)
+        bb.addWidget(QtWidgets.QLabel("distance beyond the epicardium"), 2, 0)
+        self.spn_bundle_gap = QtWidgets.QDoubleSpinBox()
+        self.spn_bundle_gap.setRange(0.01, 20.0)
+        self.spn_bundle_gap.setDecimals(2)
+        self.spn_bundle_gap.setSingleStep(0.05)
+        self.spn_bundle_gap.setSuffix(" mm")
+        self.spn_bundle_gap.setValue(0.1)
+        self.spn_bundle_gap.setToolTip(
+            "The third layer is the epicardium moved out by this along the "
+            "same normals, so it follows the wall thickness.")
+        bb.addWidget(self.spn_bundle_gap, 2, 1)
+        bb.setColumnStretch(2, 1)
+        bl.addWidget(self.box_bundle, 3, 0, 1, 3)
         layout.addWidget(self.box_bilayer)
 
         self.lbl_preview = QtWidgets.QLabel()
@@ -257,17 +298,23 @@ class CarpExportDialog(QtWidgets.QDialog):
 
     def _bilayer(self) -> bool:
         # Qt hands back a copy of the string, so compare by value.
-        return self.cmb_fibre.currentData() == BILAYER_ENTRY
+        return self.cmb_fibre.currentData() in (BILAYER_ENTRY, BUNDLE_ENTRY)
+
+    def _bundle(self) -> bool:
+        return self.cmb_fibre.currentData() == BUNDLE_ENTRY
 
     def _sync_bilayer(self, *_args) -> None:
-        """The bilayer's tags show only when it is the fibre choice."""
+        """The bilayer's tags show only when it is the fibre choice, the
+        bundle's only with the bundle."""
         self.box_bilayer.setVisible(self._bilayer())
+        self.box_bundle.setVisible(self._bundle())
         self.adjustSize()
 
     def _sync_sheets(self, *_args) -> None:
         """A sheet direction means nothing without a fibre to go with it,
         and a bilayer's surfaces carry none."""
-        has_fibre = self.cmb_fibre.currentData() not in (NONE_ENTRY, BILAYER_ENTRY)
+        has_fibre = self.cmb_fibre.currentData() not in (NONE_ENTRY, BILAYER_ENTRY,
+                                                         BUNDLE_ENTRY)
         self.cmb_sheet.setEnabled(has_fibre and self.cmb_sheet.count() > 1)
         if not has_fibre:
             self.cmb_sheet.setCurrentIndex(0)
@@ -309,6 +356,10 @@ class CarpExportDialog(QtWidgets.QDialog):
             insulation_tag=(self.spn_insulation.value()
                             if has_insulation(self._dataset)
                             and self.chk_insulation.isChecked() else None),
+            bundle=self._bundle(),
+            bundle_gap_mm=self.spn_bundle_gap.value(),
+            bundle_tag=self.spn_bundle_tag.value(),
+            bundle_rest_tag=self.spn_bundle_rest.value(),
         )
 
     def result(self) -> Optional[CarpExportResult]:

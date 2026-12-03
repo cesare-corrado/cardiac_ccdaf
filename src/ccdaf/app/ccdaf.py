@@ -148,6 +148,8 @@ from ccdaf.core import uac as uac_core
 from ccdaf.core.uac import fibres as uac_fibres
 from ccdaf.gui.uac_dialog import UacDialog, UacWorker
 from ccdaf.gui.atrial_fibre_dialog import AtrialFibreDialog
+from ccdaf.gui.bundle_dialog import BundleDialog
+from ccdaf.core.uac import surface_band
 from ccdaf.core.volume_clean import clean as clean_volume
 from ccdaf.core.volume_quality import improve_grid as improve_volume_quality
 from ccdaf.core.wall_report import check_wall
@@ -392,6 +394,8 @@ class CCDAF(QtWidgets.QMainWindow):
         self._apex_picking = False                          # the dialog holds the picker
         self._uvc_dialog = None                             # UVC, non-modal
         self._uvc_worker = None                             # its run, on a thread
+        self._bundle_dialog = None                          # Bachmann's bundle, non-modal
+        self._bb_picking = False                            # it holds the picker
         self._uvc_picking = False                           # the UVC dialog holds the picker
         self._uac_dialog = None                             # UAC, non-modal
         # What each elemTag number means, as confirmed by the user (or read
@@ -621,6 +625,13 @@ class CCDAF(QtWidgets.QMainWindow):
             "(endocardium, epicardium or bilayer).")
         self.act_atrial_fibres.triggered.connect(self._action_atrial_fibres)
         actions_menu.addAction(self.act_atrial_fibres)
+
+        self.act_bundle = QtWidgets.QAction("Bachmann's bundle…", self)
+        self.act_bundle.setStatusTip(
+            "Draw Bachmann's bundle on a left atrium surface with UAC, for the "
+            "third layer of a CARP bilayer.")
+        self.act_bundle.triggered.connect(self._action_bundle)
+        actions_menu.addAction(self.act_bundle)
 
         # --- Export menu: the working mesh in another tool's format -----
         export_menu = menubar.addMenu("E&xport")
@@ -1385,6 +1396,12 @@ class CCDAF(QtWidgets.QMainWindow):
             self.egm_panel.set_pick_checked(False)
             stopped.append("electrode picking")
 
+        if keep != "bb_entry" and self._bb_picking:
+            self._bb_picking = False
+            if self._bundle_dialog is not None:
+                self._bundle_dialog.uncheck_pick()
+            stopped.append("bundle entry picking")
+
         if keep != "uvc_apex" and self._uvc_picking:
             self._uvc_picking = False
             if self._uvc_dialog is not None:
@@ -1562,6 +1579,7 @@ class CCDAF(QtWidgets.QMainWindow):
         self._close_fibre_dialog()
         self._close_uvc_dialog()
         self._close_uac_dialog()
+        self._close_bundle_dialog()
         # Before anything asks what fields the mesh has: a labelling read
         # back from a file arrives as the node mask alone, and the faces
         # are rebuilt from it here. Done later — next to the editor setup,
@@ -1780,6 +1798,7 @@ class CCDAF(QtWidgets.QMainWindow):
         self._close_fibre_dialog()
         self._close_uvc_dialog()
         self._close_uac_dialog()
+        self._close_bundle_dialog()
         self._endo_session = None
 
         # EAM state.
@@ -3844,6 +3863,12 @@ class CCDAF(QtWidgets.QMainWindow):
         uac_dlg = getattr(self, "_uac_dialog", None)
         if uac_dlg is not None and not uac_dlg.matches(new_mesh):
             uac_dlg.reject()
+        bb_dlg = getattr(self, "_bundle_dialog", None)
+        if bb_dlg is not None:
+            if bb_dlg.matches(new_mesh):
+                bb_dlg.set_mesh(new_mesh)
+            else:
+                bb_dlg.reject()
         # Post-processing can add or drop arrays, so re-offer what the new
         # mesh actually has — keeping the user on their field if it survived.
         self._populate_fields(keep_selection=True)
@@ -4203,6 +4228,18 @@ class CCDAF(QtWidgets.QMainWindow):
             can_af, af_why = True, "Map the average atlas fibres through the UAC."
         self.act_atrial_fibres.setEnabled(can_af)
         self.act_atrial_fibres.setToolTip(af_why)
+
+        # Bachmann's bundle on a left atrium surface (a volume holding both
+        # atria gets it from Atrial fibres).
+        if self._seg_array is not None:
+            can_bb, bb_why = False, "Close the segmentation first."
+        elif self.loader.kind == VOLUME:
+            can_bb, bb_why = False, ("On a volume holding both atria, Atrial "
+                                     "fibres draws Bachmann's bundle.")
+        else:
+            can_bb, bb_why = surface_band.availability(self.loader.mesh)
+        self.act_bundle.setEnabled(can_bb)
+        self.act_bundle.setToolTip(bb_why)
 
         # Exporting reads the mesh and changes nothing, so it needs only a
         # mesh — not a field to read, and not the segmentation closed.
@@ -5035,6 +5072,112 @@ class CCDAF(QtWidgets.QMainWindow):
         self._show_uvc_apices(None, None)
         if dlg is not None:
             dlg.deleteLater()
+
+    # ==================================================================
+    # Actions → Bachmann's bundle (a left atrium surface)
+    # ==================================================================
+    def _action_bundle(self) -> None:
+        """Open the bundle window, non-modally so the entry can be clicked."""
+        if self._bundle_dialog is not None:
+            self._bundle_dialog.raise_()
+            self._bundle_dialog.activateWindow()
+            return
+        ok, why = surface_band.availability(self.loader.mesh)
+        if not ok:
+            QtWidgets.QMessageBox.warning(self, "Bachmann's bundle", why)
+            return
+        dlg = BundleDialog(self.loader.mesh, parent=self)
+        self._bundle_dialog = dlg
+        dlg.entry_changed.connect(self._show_bundle_entry)
+        dlg.pick_requested.connect(self._bundle_pick)
+        dlg.draw_requested.connect(self._bundle_draw)
+        dlg.finished.connect(self._bundle_dialog_finished)
+        self._show_bundle_entry(dlg.entry())
+        dlg.show()
+
+    def _show_bundle_entry(self, node) -> None:
+        """Mark the entry node (magenta); ``None`` clears it."""
+        try:
+            self.plotter.remove_actor("bb_entry", reset_camera=False)
+        except Exception:
+            pass
+        mesh = self.loader.mesh
+        if node is not None and mesh is not None and 0 <= int(node) < mesh.n_points:
+            self.plotter.add_points(
+                np.asarray(mesh.points)[[int(node)]], color="#ff00ff",
+                point_size=16, render_points_as_spheres=True, name="bb_entry",
+                pickable=False, reset_camera=False)
+        self.plotter.render()
+
+    def _bundle_pick(self, on: bool) -> None:
+        """Hand the surface picker to the bundle window, or take it back."""
+        if not on:
+            if self._bb_picking:
+                self._bb_picking = False
+                try:
+                    self.plotter.disable_picking()
+                except Exception:
+                    pass
+            return
+        self._focus_3d()
+        self._take_picker("bb_entry")
+        try:
+            self.plotter.enable_point_picking(
+                callback=self._on_bundle_pick, picker="hardware",
+                use_picker=True, show_message=False, show_point=False,
+                pickable_window=False, left_clicking=True)
+        except Exception as exc:
+            if self._bundle_dialog is not None:
+                self._bundle_dialog.uncheck_pick()
+            QtWidgets.QMessageBox.warning(
+                self, "Bachmann's bundle", f"Could not start picking:\n{exc}")
+            return
+        self._bb_picking = True
+        self.statusBar().showMessage(
+            "Click the LA where Bachmann's bundle enters it; the nearest node "
+            "of the LA body is taken.")
+
+    def _on_bundle_pick(self, point, *_args, **_kwargs) -> None:
+        if not self._bb_picking or self._bundle_dialog is None or point is None:
+            return
+        self._bundle_dialog.set_entry_at(point)
+
+    def _bundle_draw(self, node: int) -> None:
+        """Draw the band from *node* and write it on a copy of the atrium."""
+        dlg = self._bundle_dialog
+        mesh = self.loader.mesh
+        if dlg is None or mesh is None:
+            return
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            result = surface_band.la_band(mesh, start=node if dlg.picked() else None)
+        except ValueError as exc:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            dlg.set_status(str(exc))
+            QtWidgets.QMessageBox.warning(self, "Bachmann's bundle", str(exc))
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        self._replace_mesh(surface_band.write(mesh.copy(), result))
+        # Replacing the mesh re-offers the fields but does not redraw the
+        # one shown: show the band itself, as drawn now.
+        self.vis_widget.select_field(surface_band.BUNDLE)
+        self._render_field()
+        self._show_bundle_entry(dlg.entry())
+        text = " ".join(result.notes)
+        dlg.set_status(text)
+        self.statusBar().showMessage(text, 30000)
+
+    def _bundle_dialog_finished(self, _result: int) -> None:
+        dlg = self._bundle_dialog
+        self._bundle_dialog = None
+        self._bundle_pick(False)
+        self._show_bundle_entry(None)
+        if dlg is not None:
+            dlg.deleteLater()
+
+    def _close_bundle_dialog(self) -> None:
+        if self._bundle_dialog is not None:
+            self._bundle_dialog.reject()
 
     def _close_uvc_dialog(self) -> None:
         """Shut the UVC window: the mesh it measured is going away. A run in
