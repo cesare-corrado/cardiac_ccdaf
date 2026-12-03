@@ -275,17 +275,15 @@ UAC took 24 and 33 s, against 14 to 17 s when the first good cut is taken.
 On an atrial volume, **Actions → Compute UAC…** gives α and β through the
 wall, and a third coordinate, the **depth**: 0 on the endocardium, 1 on the
 epicardium. It follows Roney et al. (*Interface Focus* 2023), for one atrium
-at a time.
+or for both atria at once (see [Both atria](#both-atria)).
 
-**What it needs:** a volume holding one atrium, with its surfaces labelled
+**What it needs:** a volume holding one or both atria, with its surfaces labelled
 ([Atrial surfaces](atrial-surfaces.md)) and its regions tagged in the
 tetrahedra ([Tagging the regions of the volume](atrial-surfaces.md#tagging-the-regions-of-the-volume)).
 A right atrium may lack the CS and the appendage when it was extracted from
 a four-chamber mesh with the aorta or the left atrium in it (see
 [Without the CS or the appendage](#without-the-cs-or-the-appendage)); the
 contact is kept through a remesh that keeps the interface.
-For a volume holding both atria, extract each with **Actions → Extract
-chambers…** first.
 
 **How it works:**
 
@@ -328,6 +326,36 @@ follows tetrahedron faces in steps rather than the cut itself.
 | `uac_alpha`, `uac_beta` | nodes | the coordinates; on the face between the halves, the posterior value |
 | `uac_depth` | nodes | 0 endocardium, 1 epicardium |
 | `uac_alpha_tet`, `uac_beta_tet` | tetrahedra | each tetrahedron's mean in its own half: exact on both sides of the cut |
+| `uac_atrium` | tetrahedra | -1 for the LA, +1 for the RA |
+
+### Both atria
+
+A volume holding both atria, as **Extract chambers** gives with LA and RA
+ticked, is computed in one run. Label its surfaces, then tag each atrium's
+regions (see
+[A volume holding both atria](atrial-surfaces.md#tagging-the-regions-of-the-volume)).
+
+Each atrium is computed on its own tetrahedra, exactly as when it is
+extracted alone: where the two atria touch, those faces are each atrium's
+epicardium (depth 1), and the RA knows which side the LA is on, which gives
+its septal side. BB is in one atrium or the other, as the tagging split it.
+The α and β of the two atria are different coordinates, so they cannot be
+averaged where the atria meet: a node both share holds the LA's values (as
+UVC give a node shared by the ventricles to the LV), and the tetrahedron
+fields hold each atrium's own. `uac_atrium` says which atrium each
+tetrahedron is in. The report gives each atrium's result, and how many
+nodes are shared.
+
+**One biatrial run against each atrium extracted and computed alone, on one four-chamber heart**
+
+| | LA | RA |
+|---|---|---|
+| Tetrahedra | the same 223,067 | the same 312,356 |
+| α, β and depth | the same (largest difference under 0.0001) | the same |
+| Folded tetrahedra | 0.22% | 0.12% |
+
+The run took 66 s for both atria; 2,793 nodes are shared. **Merge into
+source mesh** puts both atria back at once, with BB still tagged BB.
 
 ## Atrial fibres
 
@@ -417,6 +445,9 @@ window: the endocardial and the epicardial atlas are both used.
    and the fibre is perpendicular to it. A tetrahedron whose four nodes lie
    on one surface has no direction through the wall of its own and takes
    its neighbours' sheet.
+
+A volume holding both atria gets no fibres yet: extract each atrium and
+compute its fibres there.
 
 They are written as the cell fields `fiber` and `sheet`, the names of the
 ventricular fibres, so **Export > Carp** writes them as they are and the

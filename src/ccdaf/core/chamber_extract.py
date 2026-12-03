@@ -459,6 +459,68 @@ def _lining(grid, named: tag_map.TagMap, chambers: Sequence[str],
             if np.any(labels.face_labels == key)}
 
 
+def atrium_owner(grid, mapping: Mapping[int, object] | None = None
+                 ) -> np.ndarray:
+    """Per element of an atrial volume, the atrium it belongs to: "LA",
+    "RA", or "" for an element of neither.
+
+    Tissue of one atrium belongs to it. Tissue shared by both (the
+    interatrial bundle) is split as extraction splits it: each element goes
+    to the atrium whose endocardium it lines, or reaches first along the
+    shared tissue (see :func:`_split_shared`). The endocardia are read from
+    the volume's surface labels when it has them.
+
+    The tags read are the ones the volume came with: ``sourceTag`` and its
+    map once its regions are tagged, otherwise ``elemTag`` with the volume's
+    tag map or *mapping*. Without names, every element is "".
+    """
+    from ccdaf.core.chamber_merge import SOURCE_TAG
+    from ccdaf.core.surface_labels import LABEL_MASK_FIELD
+
+    grid = pv.wrap(grid)
+    out = np.full(grid.n_cells, "", dtype=object)
+    if SOURCE_TAG in grid.cell_data and _SOURCE_TAG_MAP in grid.field_data:
+        tags = np.asarray(grid.cell_data[SOURCE_TAG]).astype(int)
+        named = tag_map.decode(str(np.asarray(grid.field_data[_SOURCE_TAG_MAP])[0]))
+    else:
+        tags = np.asarray(grid.cell_data["elemTag"]).astype(int)
+        named = tag_map.read(grid) or tag_map.normalise(mapping)
+    if not named:
+        return out
+    present = set(np.unique(tags).tolist())
+    shared = []
+    for t in present:
+        e = named.get(int(t))
+        if e is None or e.role in (tag_map.CAP, tag_map.VALVE):
+            continue
+        atria = [c for c in e.chambers if c in ("LA", "RA")]
+        if len(atria) == 1 and len(e.chambers) == 1:
+            out[tags == t] = atria[0]
+        elif set(e.chambers) == {"LA", "RA"}:
+            shared.append(int(t))
+    if not shared:
+        return out
+    lining: Dict[str, np.ndarray] = {}
+    if LABEL_MASK_FIELD in grid.point_data:
+        from ccdaf.core.atrial_surfaces import ENDO_OF
+        from ccdaf.core.surface_labels import face_labels_from_mask
+        from ccdaf.core.volume_mesh import boundary_surface
+        surface = boundary_surface(grid)
+        origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+        cells = np.asarray(surface.cell_data["vtkOriginalCellIds"], dtype=np.int64)
+        labels = face_labels_from_mask(
+            surface, np.asarray(grid.point_data[LABEL_MASK_FIELD])[origin])
+        lining = {c: np.unique(cells[labels == key]) for c, key in ENDO_OF.items()
+                  if np.any(labels == key)}
+    _faces, a, b = _shared_faces(tetrahedra(grid))
+    centres = np.asarray(grid.cell_centers().points, dtype=float)
+    for t in shared:
+        owner = _split_shared(t, named, tags, a, b, centres, lining)
+        mine = tags == t
+        out[mine] = owner[mine]
+    return out
+
+
 def _lines_every(tag: int, named: tag_map.TagMap, tags: np.ndarray,
                  lining: Mapping[str, np.ndarray] | None) -> bool:
     """Whether *lining* has tets of *tag* for every chamber of *tag*: the
@@ -512,5 +574,5 @@ def _split_shared(tag: int, named: tag_map.TagMap, tags: np.ndarray,
 
 __all__ = ["CONTACT_FIELD", "contact_nodes", "OPENING_FIELD", "SOURCE_POINT", "SOURCE_CELL", "INTERFACE",
            "SOURCE_CELLS", "CHAMBER_ORDER", "Extraction",
-           "available_chambers", "extract_chambers", "leak_hint",
+           "available_chambers", "atrium_owner", "extract_chambers", "leak_hint",
            "valve_plane_tags"]

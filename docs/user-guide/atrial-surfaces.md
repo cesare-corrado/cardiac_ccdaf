@@ -199,10 +199,12 @@ on the endocardium and then carried into the wall.
    [Remeshing an extracted atrium](#remeshing-an-extracted-atrium)).
 4. Correct as usual (see [Manual correction](manual-correction.md)): every
    tool works, including **Band at opening** for a vein clipped at its
-   ostium. Press **Accept tagging** when done; it gives any triangle left
-   unassigned the body label.
-5. **Actions → Apply to volume** carries the labels into the tetrahedra and
-   makes the volume the working mesh again. To change something, tag the
+   ostium.
+5. **Actions → Apply to volume** accepts the tagging first, as **Accept
+   tagging** would (pending corrections are committed, a triangle left
+   unassigned becomes body, and each region is kept in one piece), then
+   carries the labels into the tetrahedra and makes the volume the working
+   mesh again. To change something, tag the
    endocardium again and apply again.
 
 **How the labels cross the wall.** Copying the nearest endocardial label
@@ -217,6 +219,17 @@ the same vein on the epicardium, which takes its labels from the
 tetrahedra. Small islands join the neighbouring region they touch most. The
 report gives how well the tetrahedra behind the endocardium agree with it
 (99% on the two four-chamber meshes measured).
+
+**A volume holding both atria.** Tag each atrium in turn: **Tag the
+endocardium…** and **Apply to volume** for the LA, then again for the RA.
+Each pass changes only the tetrahedra of the atrium being tagged. Which
+atrium a tetrahedron belongs to comes from the tags the volume came with:
+LA tissue is the LA's, RA tissue the RA's, and the tissue both share (BB)
+is split as extraction splits it, by which endocardium it lines. The BB tag
+itself is kept in `sourceTag`, and a merge back writes it unchanged. On one
+four-chamber heart, each atrium then had exactly the tetrahedra it has
+when extracted alone. (Before, the Laplace problems decided for every
+tetrahedron, and 1,817 tetrahedra of LA body ended in the RA.)
 
 **What is kept.** The new regions are written as `elemTag` in ccdaf's
 atrial labels (1 LA body, 11 LSPV, …). When the volume had tag names (from

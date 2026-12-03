@@ -1,9 +1,10 @@
 """
 volume
 ======
-Universal atrial coordinates in the wall of one atrium: α and β carried
+Universal atrial coordinates in the wall of an atrium: α and β carried
 through the wall from the surface UAC, and a third coordinate, the depth,
-from the endocardium (0) to the epicardium (1).
+from the endocardium (0) to the epicardium (1). A volume holding both atria
+gets each atrium's own (see *Both atria* below).
 
 Following Roney et al. 2023 (*Interface Focus* 13: 20230038, §2.5), with
 one change the cut of ccdaf's surface UAC needs.
@@ -52,12 +53,31 @@ triangles (the endocardium's none): ``"own"`` carries those onto the
 epicardium, ``"endo"`` does not. ``"endo"`` is the default; it is also what
 the paper's published code does.
 
+Both atria
+----------
+A volume holding the left and the right atrium (extracted together from a
+four-chamber mesh, both endocardia labelled, both atria's regions tagged)
+is computed one atrium at a time, each on its own tetrahedra, exactly as
+that atrium alone: the tetrahedra of the left atrium's labels, then those
+of the right's. Where the two touch, the faces between them are each
+atrium's epicardium, as they are when that atrium is extracted alone, and
+the right atrium knows the left is there (its septal side, see
+:mod:`ccdaf.core.uac.cut_ra`). The interatrial bundle was given to one
+atrium or the other by the tagging
+(:func:`ccdaf.core.chamber_extract.atrium_owner`). α and β of the two atria
+are different coordinates, so a node the two share holds the left
+atrium's values, as UVC give a node shared by the ventricles to the left;
+the cell fields are exact on both sides. Measured on one four-chamber
+heart against each atrium extracted and computed alone: the same
+coordinates (95% of the tetrahedra within 0.0006 in α and β).
+
 What is written
 ---------------
 Node fields ``uac_alpha``, ``uac_beta`` (on the face between the halves,
 the posterior value, as the surface UAC store it) and ``uac_depth``. Cell
 fields ``uac_alpha_tet`` and ``uac_beta_tet`` (each tetrahedron's mean in
-its own half, exact on both sides of the cut). The half of each
+its own half, exact on both sides of the cut), and ``uac_atrium``: -1 for
+a tetrahedron of the left atrium, +1 for the right. The half of each
 tetrahedron and the folded ones are counted in the report, not written.
 
 Folded tetrahedra
@@ -80,18 +100,24 @@ import pyvista as pv
 from scipy.spatial import cKDTree
 
 from ccdaf.core import atrial_labels as al
+from ccdaf.core import tag_map
 from ccdaf.core.laplace import DirichletSystem, stiffness_matrix
 from ccdaf.core.orifice_labels import UNITS, guess_unit
 from ccdaf.core.surface_labels import (
-    EPI, LA_ENDO, LABEL_MASK_FIELD, RA_ENDO, face_labels_from_mask,
+    EPI, LA_ENDO, LABEL_MASK_FIELD, MASK_BITS, RA_ENDO, face_labels_from_mask,
 )
-from ccdaf.core.chamber_extract import contact_nodes
+from ccdaf.core.chamber_extract import CONTACT_FIELD, _SOURCE_TAG_MAP, contact_nodes
 from ccdaf.core.uac.cut_ra import NO_SIDE
 from ccdaf.core.uac.flatten import POSTERIOR
 from ccdaf.core.volume_mesh import boundary_surface, is_volume, tetrahedra
 
 ALPHA, BETA, DEPTH = "uac_alpha", "uac_beta", "uac_depth"
 ALPHA_TET, BETA_TET = "uac_alpha_tet", "uac_beta_tet"
+#: Cell field: -1 for a tetrahedron of the left atrium, +1 for the right.
+ATRIUM_TET = "uac_atrium"
+SIGN: Dict[str, int] = {"LA": -1, "RA": 1}
+#: The value _atrium_of gives a volume holding both atria.
+BOTH = "LA+RA"
 #: Choices for the epicardium.
 FROM_ENDO, OWN = "endo", "own"
 
@@ -112,20 +138,32 @@ class VolumeUac:
     half: np.ndarray
     atrium: str
     epicardium: str
-    endo_run: object           # the surface UacRun
+    endo_run: object           # the surface UacRun (None for both atria)
     epi_run: Optional[object] = None
     seconds: float = 0.0
     notes: List[str] = field(default_factory=list)
     #: Tetrahedra the coordinates turn inside out (0 is the normal result).
     folded: int = 0
     folded_mask: Optional[np.ndarray] = None
+    #: Each atrium's run, for a volume holding both.
+    parts: Dict[str, "VolumeUac"] = field(default_factory=dict)
+    #: Per tetrahedron, -1 (LA) or +1 (RA).
+    owner: Optional[np.ndarray] = None
 
     def summary(self) -> str:
-        return (f"Volume UAC of the {self.atrium} computed in "
+        which = " and ".join(self.parts) if self.parts else self.atrium
+        return (f"Volume UAC of the {which} computed in "
                 f"{self.seconds:.0f} s (epicardium "
                 f"{'from the endocardium' if self.epicardium == FROM_ENDO else 'with its own UAC'}).")
 
     def details(self) -> str:
+        if self.parts:
+            lines = [self.summary()]
+            for atrium, part in self.parts.items():
+                lines += ["", f"{atrium} ({part.seconds:.0f} s)"]
+                lines += part.details().splitlines()[2:]
+            lines += [""] + self.notes
+            return "\n".join(lines).strip()
         lines = [self.summary(), "", "Endocardium: " + self.endo_run.summary()]
         if self.epi_run is not None:
             lines.append("Epicardium: " + self.epi_run.summary())
@@ -144,24 +182,41 @@ def _atrium_of(grid) -> Tuple[str, str]:
     atria = endocardium_present(grid)
     if not atria:
         return "", "Label the atrial surfaces first (Actions > Label atrial surfaces…)."
+    elem = np.asarray(grid.cell_data["elemTag"]).astype(int)
     if len(atria) > 1:
-        return "", ("This volume holds both atria. Volume UAC work on one atrium: "
-                    "extract each with Actions > Extract chambers…")
+        if not np.all(np.isin(elem, al.LA.values + al.RA.values)):
+            return "", ("This volume holds both atria: tag the regions of each "
+                        "first (Actions > Tag the endocardium…, once per atrium, "
+                        "then Apply to volume).")
+        for atrium, own in (("LA", al.LA), ("RA", al.RA)):
+            tags = set(np.unique(elem[np.isin(elem, own.values)]).tolist())
+            why = _missing(atrium, own, tags)
+            if why:
+                return "", why
+        return BOTH, ""
     atrium = atria[0]
     own = al.LA if atrium == "LA" else al.RA
-    tags = set(np.unique(np.asarray(grid.cell_data["elemTag"]).astype(int)))
+    tags = set(np.unique(elem).tolist())
+    why = _missing(atrium, own, tags)
+    if why:
+        return "", why
+    if (atrium == "RA" and not {own.regions[n] for n in ("CS", "RAA")} & tags
+            and not len(contact_nodes(grid, "LA"))
+            and not len(contact_nodes(grid, name="Ao"))):
+        return "", NO_SIDE
+    return atrium, ""
+
+
+def _missing(atrium: str, own, tags) -> str:
+    """Why the tetrahedra's regions of *atrium* are not enough, or ""."""
     # A right atrium may lack the CS and the appendage (see
     # ccdaf.core.uac.cut_ra); something must still say which side is septal.
     optional = ({"CS", "RAA"} if atrium == "RA" else set())
     missing = [n for n, v in own.regions.items() if v not in tags and n not in optional]
     if missing:
-        return "", (f"The tetrahedra carry no {', '.join(missing)}: tag the "
-                    "regions first (Actions > Tag the endocardium…).")
-    if (atrium == "RA" and not {own.regions[n] for n in optional} & tags
-            and not len(contact_nodes(grid, "LA"))
-            and not len(contact_nodes(grid, name="Ao"))):
-        return "", NO_SIDE
-    return atrium, ""
+        return (f"The {atrium} tetrahedra carry no {', '.join(missing)}: tag "
+                "the regions first (Actions > Tag the endocardium…).")
+    return ""
 
 
 def availability(dataset) -> Tuple[bool, str]:
@@ -221,17 +276,134 @@ def compute(grid, epicardium: str = FROM_ENDO, *, options=None,
             on_status: Optional[Callable[[str], None]] = None,
             should_stop: Optional[Callable[[], bool]] = None,
             rtol: float = 1e-8) -> VolumeUac:
-    """Volume UAC of the one atrium *grid* holds (see the module notes).
-    Raises :class:`VolumeUacError` with the reason when it cannot."""
-    from ccdaf.core import uac as uac_core
-
-    t0 = time.time()
+    """Volume UAC of the atrium, or both atria, *grid* holds (see the
+    module notes). Raises :class:`VolumeUacError` with the reason when it
+    cannot."""
     grid = pv.wrap(grid)
     atrium, why = _atrium_of(grid)
     if not atrium:
         raise VolumeUacError(why)
     if epicardium not in (FROM_ENDO, OWN):
         raise ValueError(f"epicardium must be {FROM_ENDO!r} or {OWN!r}")
+    if atrium == BOTH:
+        return _compute_both(grid, epicardium, options=options,
+                             on_status=on_status, should_stop=should_stop,
+                             rtol=rtol)
+    return _compute_one(grid, atrium, epicardium, options=options,
+                        on_status=on_status, should_stop=should_stop, rtol=rtol)
+
+
+def _sub_volume(grid, cells: np.ndarray, face_label, neighbour_tag: int
+                ) -> Tuple[pv.UnstructuredGrid, np.ndarray]:
+    """The tetrahedra *cells* of *grid* as an atrium of their own, and the
+    id in *grid* of each of its points.
+
+    Its boundary keeps the labels *face_label* gives the faces of *grid*'s
+    boundary; a face that was inside *grid* (where the other atrium
+    touches) is epicardium. A node shared with the rest of *grid* is
+    recorded as touching *neighbour_tag* (0: not recorded).
+    """
+    sub = grid.extract_cells(cells)
+    pid = np.asarray(sub.point_data["vtkOriginalPointIds"], dtype=np.int64)
+    surface = boundary_surface(sub)
+    origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+    tri = pid[origin[np.asarray(surface.faces).reshape(-1, 4)[:, 1:]]]
+    labels = face_label(tri)
+    mask = np.zeros(grid.n_points, dtype=np.int32)
+    for key, bit in MASK_BITS.items():
+        on = labels == key
+        if on.any():
+            np.bitwise_or.at(mask, tri[on].ravel(), bit)
+    sub.point_data[LABEL_MASK_FIELD] = mask[pid]
+    if neighbour_tag:
+        inside = np.ones(grid.n_cells, dtype=bool)
+        inside[cells] = False
+        rest = np.zeros(grid.n_points, dtype=bool)
+        rest[np.unique(tetrahedra(grid)[inside])] = True
+        contact = (np.asarray(sub.point_data[CONTACT_FIELD]).astype(np.int32).copy()
+                   if CONTACT_FIELD in sub.point_data else np.zeros(sub.n_points, np.int32))
+        contact[rest[pid]] = neighbour_tag
+        sub.point_data[CONTACT_FIELD] = contact
+    return sub, pid
+
+
+def _tissue_tag(grid, atrium: str) -> int:
+    """A tag of *atrium*'s own wall in the map of the tags *grid* came
+    with, or 0."""
+    named = tag_map.read(grid)
+    if not named and _SOURCE_TAG_MAP in grid.field_data:
+        named = tag_map.decode(str(np.asarray(grid.field_data[_SOURCE_TAG_MAP])[0]))
+    for t, e in (named or {}).items():
+        if e.chambers == (atrium,) and e.role == tag_map.WALL:
+            return int(t)
+    return 0
+
+
+def _compute_both(grid, epicardium: str, *, options=None, on_status=None,
+                  should_stop=None, rtol: float = 1e-8) -> VolumeUac:
+    """Both atria, each on its own tetrahedra; see *Both atria*."""
+    t0 = time.time()
+    elem = np.asarray(grid.cell_data["elemTag"]).astype(int)
+    owner = np.where(np.isin(elem, al.LA.values), SIGN["LA"], SIGN["RA"]).astype(np.int32)
+    surface = boundary_surface(grid)
+    origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
+    whole_tri = np.sort(origin[np.asarray(surface.faces).reshape(-1, 4)[:, 1:]], axis=1)
+    whole_lab = face_labels_from_mask(
+        surface, np.asarray(grid.point_data[LABEL_MASK_FIELD])[origin])
+
+    def face_label(tri):
+        both = np.concatenate([whole_tri, np.sort(tri, axis=1)])
+        _u, inverse = np.unique(both, axis=0, return_inverse=True)
+        inverse = inverse.ravel()
+        found = np.full(inverse.max() + 1, EPI, dtype=whole_lab.dtype)
+        found[inverse[:len(whole_tri)]] = whole_lab
+        return found[inverse[len(whole_tri):]]
+
+    tets = tetrahedra(grid)
+    shared = np.intersect1d(np.unique(tets[owner == SIGN["LA"]]),
+                            np.unique(tets[owner == SIGN["RA"]]))
+    parts: Dict[str, VolumeUac] = {}
+    subs = {}
+    for atrium, other in (("LA", "RA"), ("RA", "LA")):
+        cells = np.where(owner == SIGN[atrium])[0]
+        sub, pid = _sub_volume(grid, cells, face_label, _tissue_tag(grid, other))
+        status = None if on_status is None else (
+            lambda text, a=atrium: on_status(f"{a}: {text}"))
+        parts[atrium] = _compute_one(sub, atrium, epicardium, options=options,
+                                     on_status=status, should_stop=should_stop,
+                                     rtol=rtol)
+        subs[atrium] = (cells, pid)
+
+    alpha = np.full(grid.n_points, np.nan)
+    beta = np.full(grid.n_points, np.nan)
+    depth = np.full(grid.n_points, np.nan)
+    alpha_tet = np.full(grid.n_cells, np.nan)
+    beta_tet = np.full(grid.n_cells, np.nan)
+    half = np.zeros(grid.n_cells, dtype=np.int32)
+    folded_mask = np.zeros(grid.n_cells, dtype=bool)
+    for atrium in ("RA", "LA"):                  # the left written last: it wins
+        part, (cells, pid) = parts[atrium], subs[atrium]
+        alpha[pid], beta[pid], depth[pid] = part.alpha, part.beta, part.depth
+        alpha_tet[cells], beta_tet[cells] = part.alpha_tet, part.beta_tet
+        half[cells] = part.half
+        if part.folded_mask is not None:
+            folded_mask[cells] = part.folded_mask
+    notes = [f"{len(shared):,} nodes shared by the two atria hold the LA's "
+             "values; the tetrahedron fields hold each atrium's own."]
+    return VolumeUac(alpha=alpha, beta=beta, depth=depth, alpha_tet=alpha_tet,
+                     beta_tet=beta_tet, half=half, atrium=BOTH,
+                     epicardium=epicardium, endo_run=None,
+                     seconds=time.time() - t0, notes=notes,
+                     folded=int(folded_mask.sum()), folded_mask=folded_mask,
+                     parts=parts, owner=owner)
+
+
+def _compute_one(grid, atrium: str, epicardium: str, *, options=None,
+                 on_status=None, should_stop=None, rtol: float = 1e-8
+                 ) -> VolumeUac:
+    from ccdaf.core import uac as uac_core
+
+    t0 = time.time()
     mm = UNITS[guess_unit(grid)]
     surface = boundary_surface(grid)
     origin = np.asarray(surface.point_data["vtkOriginalPointIds"], dtype=np.int64)
@@ -328,7 +500,8 @@ def compute(grid, epicardium: str = FROM_ENDO, *, options=None,
                      beta_tet=beta_tet, half=half, atrium=atrium,
                      epicardium=epicardium, endo_run=endo_run, epi_run=epi_run,
                      seconds=time.time() - t0, notes=notes, folded=folded,
-                     folded_mask=folded_mask)
+                     folded_mask=folded_mask,
+                     owner=np.full(len(tets), SIGN[atrium], dtype=np.int32))
 
 
 def _jacobians(X: np.ndarray, tets: np.ndarray, *fields: np.ndarray) -> np.ndarray:
@@ -348,13 +521,18 @@ def write(grid, result: VolumeUac):
     grid.point_data[DEPTH] = result.depth
     grid.cell_data[ALPHA_TET] = result.alpha_tet
     grid.cell_data[BETA_TET] = result.beta_tet
+    owner = result.owner
+    if owner is None and result.atrium in SIGN:
+        owner = np.full(grid.n_cells, SIGN[result.atrium], dtype=np.int32)
+    if owner is not None:
+        grid.cell_data[ATRIUM_TET] = owner
     return grid
 
 
 def written_names() -> Tuple[str, ...]:
-    return (ALPHA, BETA, DEPTH, ALPHA_TET, BETA_TET)
+    return (ALPHA, BETA, DEPTH, ALPHA_TET, BETA_TET, ATRIUM_TET)
 
 
-__all__ = ["ALPHA", "BETA", "DEPTH", "ALPHA_TET", "BETA_TET",
+__all__ = ["ALPHA", "BETA", "DEPTH", "ALPHA_TET", "BETA_TET", "ATRIUM_TET",
            "FROM_ENDO", "OWN", "VolumeUacError", "VolumeUac", "availability",
            "compute", "write", "written_names"]

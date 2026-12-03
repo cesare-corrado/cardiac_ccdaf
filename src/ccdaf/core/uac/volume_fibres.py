@@ -77,6 +77,12 @@ class VolumeFibres:
         return out
 
 
+#: Why a volume holding both atria gets no fibres yet.
+BOTH_ATRIA = ("This volume holds both atria: fibres are not mapped on such a "
+              "volume yet. Extract each atrium (Actions > Extract chambers…) "
+              "and compute its fibres there.")
+
+
 def availability(dataset) -> Tuple[bool, str]:
     """Whether volume fibres can be computed on *dataset*, and if not, why."""
     if dataset is None or not is_volume(pv.wrap(dataset)):
@@ -86,6 +92,9 @@ def availability(dataset) -> Tuple[bool, str]:
         return False, "Compute the volume UAC first (Actions > Compute UAC…)."
     if LABEL_MASK_FIELD not in grid.point_data:
         return False, "Label the atrial surfaces first."
+    from ccdaf.core.volume_tags import endocardium_present
+    if len(endocardium_present(grid)) > 1:
+        return False, BOTH_ATRIA
     return True, ""
 
 
@@ -152,8 +161,7 @@ def compute(grid) -> VolumeFibres:
         surface, np.asarray(grid.point_data[LABEL_MASK_FIELD])[origin])
     endo_key = LA_ENDO if np.any(labels == LA_ENDO) else RA_ENDO
     if np.any(labels == LA_ENDO) and np.any(labels == RA_ENDO):
-        raise ValueError("This volume holds both atria: fibres are computed on "
-                         "one atrium at a time.")
+        raise ValueError(BOTH_ATRIA)
 
     reports = []
     picked = []

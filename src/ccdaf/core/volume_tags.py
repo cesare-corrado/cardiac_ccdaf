@@ -29,8 +29,13 @@ through the wall without concavities, and a vein on the endocardium is
 the same vein on the epicardium. All the problems hold the same nodes,
 so they share one matrix and one preconditioner.
 
-In a volume holding both atria, the other atrium's endocardium is held at
-1 in a problem of its own, so its wall keeps its labels.
+In a volume holding both atria, only the tetrahedra of the atrium being
+tagged change: which atrium owns each tetrahedron comes from the tags the
+volume came with (:func:`ccdaf.core.chamber_extract.atrium_owner`), the
+interatrial bundle split as extraction splits it. The other atrium's
+endocardium is still held at 1 in a problem of its own, so the labels
+next to it are not pulled across. Without tag names to say whose tissue
+is whose, the solution decides, as for one atrium.
 
 Finally each label keeps only its largest connected piece of tetrahedra;
 smaller islands join the neighbouring label they touch most.
@@ -48,7 +53,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from ccdaf.core import atrial_labels as al
 from ccdaf.core import tag_map
 from ccdaf.core.atrial_surfaces import ENDO_OF
-from ccdaf.core.chamber_extract import OPENING_FIELD, _shared_faces
+from ccdaf.core.chamber_extract import OPENING_FIELD, _SOURCE_TAG_MAP, _shared_faces, atrium_owner
 from ccdaf.core.laplace import DirichletSystem, stiffness_matrix
 from ccdaf.core.opening_band import boundary_loops, keep_apart, loop_band
 from ccdaf.core.surface_labels import (
@@ -118,6 +123,19 @@ def endocardium(grid, atrium: str = "LA") -> pv.PolyData:
 #: How far inside an opening a seed is placed, as a share of the
 #: opening's radius: inside the vein, clear of its edge.
 _SEED_DEPTH: float = 0.5
+
+
+def opening_names(grid, mapping: Optional[Mapping[int, object]] = None):
+    """The names of the tags *grid* came with, which name its openings:
+    *mapping* (the volume's own map), or, once one atrium of a volume
+    holding both has been applied, the map kept beside the new labels
+    (``sourceTagMap``). ``None`` when neither is there."""
+    if mapping:
+        return mapping
+    grid = pv.wrap(grid)
+    if _SOURCE_TAG_MAP in grid.field_data:
+        return tag_map.decode(str(np.asarray(grid.field_data[_SOURCE_TAG_MAP])[0]))
+    return None
 
 
 def opening_loops(endo: pv.PolyData,
@@ -380,10 +398,19 @@ def apply_to_volume(grid, endo: pv.PolyData, atrium: str = "LA", *,
 
     old = np.asarray(grid.cell_data["elemTag"]).astype(int)
     if other:
-        # The other atrium keeps its labels, or takes its body when what
-        # it has is not in its own scheme (an untagged volume's default).
+        owner = atrium_owner(grid)
+        if np.any(owner != ""):
+            # Whose tissue is whose is known: this atrium's tetrahedra take
+            # the best of its own labels, the others are left to theirs.
+            mine = owner == atrium
+            own_keys = [i for i, k in enumerate(keys) if k != _OTHER]
+            best = np.asarray(keys)[own_keys][score[own_keys].argmax(0)]
+            winner = np.where(mine, best, _OTHER)
+        # The other atrium keeps its labels once tagged, or takes its body
+        # (the tags are still the source mesh's own before that).
         theirs = al.LA if other[0] == "LA" else al.RA
-        old = np.where(np.isin(old, theirs.values), old, theirs.body)
+        tagged = "sourceTag" in grid.cell_data
+        old = np.where(tagged & np.isin(old, theirs.values), old, theirs.body)
     new = np.where(winner == _OTHER, old, winner).astype(np.int32)
     movable = winner != _OTHER
     _faces, a, b = _shared_faces(tets)
@@ -397,5 +424,5 @@ def apply_to_volume(grid, endo: pv.PolyData, atrium: str = "LA", *,
                       agreement=agree, islands=islands)
 
 
-__all__ = ["VOLUME_NODE", "VOLUME_CELL", "endocardium_present", "endocardium",
+__all__ = ["VOLUME_NODE", "VOLUME_CELL", "endocardium_present", "endocardium", "opening_names",
            "BAND_MM", "band_openings", "opening_loops", "seeds_from_openings", "VolumeTags", "apply_to_volume"]
