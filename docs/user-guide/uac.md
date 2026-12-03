@@ -548,7 +548,11 @@ gives a slightly different rim than labelling that atrium alone, so the
 depth, and with it the fibres, differ next to that rim. On 2 of them the
 valve rims needed closing together and not alone (see
 [Gaps in a valve's rim](atrial-surfaces.md#gaps-in-a-valves-rim)); on a
-third, 135 faces were epicardium alone and rim together.
+third, 135 faces were epicardium alone and rim together. On the fourth
+(1.6% of the LA), the segmentation puts IVC and SVC tissue against the LA
+roof: extracted with the RA, whose openings they are, about 400 faces of
+LA wall where they touched become rim; extracted alone, the LA has no such
+openings and those faces stay epicardium.
 
 The fibres stray from the path at the band's two ends, where it reaches
 half its width beyond the path into the SVC and LAA rings, and where the
