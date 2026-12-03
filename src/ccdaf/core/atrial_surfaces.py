@@ -51,7 +51,7 @@ import pyvista as pv
 from scipy.spatial import cKDTree
 
 from ccdaf.core import tag_map
-from ccdaf.core.chamber_extract import OPENING_FIELD
+from ccdaf.core.chamber_extract import CONTACT_FIELD, OPENING_FIELD
 from ccdaf.core.orifice_labels import (
     OrificeOptions, _close_ring, _components, _manifold_adjacency, _min_cut, _openings_in,
     _significant, _voxel_model,
@@ -239,9 +239,44 @@ def _finish(surface, tri, area, fa, fb, rim: np.ndarray, mapping,
                      dropped_patches=0, method=method, openings=openings)
 
 
-def _label_from_tags(surface, tri, area, fa, fb, mapping) -> SurfaceLabels:
+def _valve_gaps(surface, tri, fa, fb, rim: np.ndarray, marked: np.ndarray,
+                plane: Mapping[int, str]) -> Tuple[np.ndarray, List[str]]:
+    """Faces that close a valve's rim, and the names of what they touch.
+
+    A face whose three nodes touch the tissue round a valve (*plane*, from
+    :func:`~ccdaf.core.chamber_extract.valve_plane_tags`) and that is joined,
+    through such faces, to a rim node.
+    """
+    grown = np.zeros(len(tri), dtype=bool)
+    if CONTACT_FIELD not in surface.point_data or not plane:
+        return grown, []
+    contact = np.asarray(surface.point_data[CONTACT_FIELD]).astype(int)
+    near = np.isin(contact, list(plane))[tri].all(1) & ~rim
+    if not near.any():
+        return grown, []
+    _count, piece = _components(near, fa, fb)
+    touching = np.unique(piece[near & marked[tri].any(1)])
+    grown = near & np.isin(piece, touching[touching >= 0])
+    names = sorted({plane[int(t)] for t in np.unique(contact[tri[grown]])
+                    if int(t) in plane})
+    return grown, names
+
+
+def _label_from_tags(surface, tri, area, fa, fb, mapping,
+                     plane: Optional[Mapping[int, str]] = None
+                     ) -> SurfaceLabels:
     marked = np.asarray(surface.point_data[OPENING_FIELD]) != 0
     rim = marked[tri].all(1)
+    note = ""
+    if plane:
+        grown, names = _valve_gaps(surface, tri, fa, fb, rim, marked, plane)
+        if not grown.any():
+            raise ValueError("no face touches the tissue round a valve")
+        rim = rim | grown
+        share = 100 * float(area[grown].sum() / area.sum())
+        note = (f"The recorded rims left a gap, so the valve rim was grown "
+                f"over {int(grown.sum())} face(s) ({share:.1f}% of the "
+                f"surface) touching {', '.join(names)}.")
 
     opening = np.asarray(surface.point_data[OPENING_FIELD]).astype(int)
 
@@ -254,7 +289,16 @@ def _label_from_tags(surface, tri, area, fa, fb, mapping) -> SurfaceLabels:
         return out
 
     return _finish(surface, tri, area, fa, fb, rim, mapping, counts,
-                   method="tags", openings=[], note="", expected=None)
+                   method="tags", openings=[], note=note, expected=None)
+
+
+def _unlined(labels: SurfaceLabels, surface, mapping) -> List[str]:
+    """Atria whose tissue is in the volume but that got no endocardium."""
+    atrium = _atrium_of_tags(surface, mapping)
+    if atrium is None:
+        return []
+    return [a for a in ENDO_OF if (atrium == a).any()
+            and not labels.areas.get(ENDO_OF[a], 0)]
 
 
 def _label_from_shape(dataset, surface, tri, area, fa, fb, mapping,
@@ -331,14 +375,7 @@ def label_atria(dataset, mapping: Optional[Mapping[int, object]] = None,
     area = _areas(surface)
     fa, fb, _shared = _manifold_adjacency(tri, surface.n_points)
     if has_recorded_rims(surface):
-        try:
-            return _label_from_tags(surface, tri, area, fa, fb, mapping)
-        except ValueError as exc:
-            from ccdaf.core.chamber_extract import leak_hint
-            hint = leak_hint(dataset, mapping)
-            if not hint:
-                raise
-            raise ValueError(f"{exc} {hint}") from exc
+        return _label_recorded(dataset, surface, tri, area, fa, fb, mapping)
 
     failures: List[str] = []
     for radius in (options.closing_mm, *options.closing_retry_mm):
@@ -364,6 +401,42 @@ def label_atria(dataset, mapping: Optional[Mapping[int, object]] = None,
                            + labels.note).strip()
         return labels
     raise ValueError("\n".join(failures))
+
+
+def _label_recorded(dataset, surface, tri, area, fa, fb, mapping
+                    ) -> SurfaceLabels:
+    """Label from the recorded rims; when that fails, or leaves an atrium
+    without an endocardium, again with each valve rim's gaps closed.
+
+    Labels that work without the repair are returned unchanged.
+    """
+    from ccdaf.core.chamber_extract import leak_hint, valve_plane_tags
+    first: Optional[SurfaceLabels] = None
+    error: Optional[ValueError] = None
+    try:
+        first = _label_from_tags(surface, tri, area, fa, fb, mapping)
+    except ValueError as exc:
+        error = exc
+    if first is not None and not _unlined(first, surface, mapping):
+        return first
+    plane = valve_plane_tags(dataset, mapping)
+    if plane:
+        try:
+            second = _label_from_tags(surface, tri, area, fa, fb, mapping,
+                                      plane=plane)
+        except ValueError:
+            second = None
+        if second is not None and (
+                first is None
+                or len(_unlined(second, surface, mapping))
+                < len(_unlined(first, surface, mapping))):
+            return second
+    if first is not None:
+        return first
+    hint = leak_hint(dataset, mapping)
+    if not hint:
+        raise error
+    raise ValueError(f"{error} {hint}") from error
 
 
 __all__ = ["AtrialOptions", "ENDO_OF", "has_recorded_rims", "label_atria",
