@@ -150,6 +150,7 @@ from ccdaf.gui.uac_dialog import UacDialog, UacWorker
 from ccdaf.gui.atrial_fibre_dialog import AtrialFibreDialog
 from ccdaf.gui.bundle_dialog import BundleDialog
 from ccdaf.core.uac import surface_band
+from ccdaf.core.uac import ra_bundles
 from ccdaf.core.volume_clean import clean as clean_volume
 from ccdaf.core.volume_quality import improve_grid as improve_volume_quality
 from ccdaf.core.wall_report import check_wall
@@ -632,6 +633,14 @@ class CCDAF(QtWidgets.QMainWindow):
             "third layer of a CARP bilayer.")
         self.act_bundle.triggered.connect(self._action_bundle)
         actions_menu.addAction(self.act_bundle)
+
+        self.act_ra_bundles = QtWidgets.QAction(
+            "Crista terminalis and pectinate muscles", self)
+        self.act_ra_bundles.setStatusTip(
+            "Tag the right atrium's crista terminalis and pectinate muscles "
+            "from its UAC (cell field ra_bundle).")
+        self.act_ra_bundles.triggered.connect(self._action_ra_bundles)
+        actions_menu.addAction(self.act_ra_bundles)
 
         # --- Export menu: the working mesh in another tool's format -----
         export_menu = menubar.addMenu("E&xport")
@@ -4241,6 +4250,13 @@ class CCDAF(QtWidgets.QMainWindow):
         self.act_bundle.setEnabled(can_bb)
         self.act_bundle.setToolTip(bb_why)
 
+        if self._seg_array is not None:
+            can_rb, rb_why = False, "Close the segmentation first."
+        else:
+            can_rb, rb_why = ra_bundles.availability(self.loader.dataset)
+        self.act_ra_bundles.setEnabled(can_rb)
+        self.act_ra_bundles.setToolTip(rb_why)
+
         # Exporting reads the mesh and changes nothing, so it needs only a
         # mesh — not a field to read, and not the segmentation closed.
         can_export, why_export = carp_availability(self.loader.dataset)
@@ -5174,6 +5190,27 @@ class CCDAF(QtWidgets.QMainWindow):
         self._show_bundle_entry(None)
         if dlg is not None:
             dlg.deleteLater()
+
+    def _action_ra_bundles(self) -> None:
+        """Tag the RA's crista terminalis and pectinate muscles (ra_bundle)."""
+        dataset = self.loader.dataset
+        try:
+            result = ra_bundles.compute(dataset)
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "Crista terminalis and pectinate muscles", str(exc))
+            return
+        if self.loader.kind == VOLUME:
+            self._replace_volume(ra_bundles.write(self.loader.grid, result),
+                                 fibre_note=False)
+        else:
+            self._replace_mesh(ra_bundles.write(self.loader.mesh.copy(), result))
+        self.vis_widget.select_field(ra_bundles.FIELD)
+        self._render_field()
+        text = " ".join(result.notes)
+        self.statusBar().showMessage(text, 30000)
+        QtWidgets.QMessageBox.information(
+            self, "Crista terminalis and pectinate muscles", text)
 
     def _close_bundle_dialog(self) -> None:
         if self._bundle_dialog is not None:

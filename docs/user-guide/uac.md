@@ -474,6 +474,42 @@ measured bundle, so this shows how the two rules agree, not how either
 matches the anatomy. When the default entry lands away from where you know
 the bundle enters, pick it.
 
+### Crista terminalis and pectinate muscles
+
+**Actions > Crista terminalis and pectinate muscles** tags these two
+structures of the right atrium from its UAC, on a surface or a volume (an
+RA alone, or both atria). It writes the cell field `ra_bundle`: 1 on the
+crista terminalis (CT), 2 on the pectinate muscles (PM), 0 elsewhere. Only
+tags: the fibres stay the atlas'. **Export > Carp** can write each with a tag
+of its own (see [Export](export.md#crista-terminalis-and-pectinate-muscles)).
+
+Both lie on the lateral half of the right atrium (α below 0.5), and only on
+its body: the venae cavae, the appendage and the CS keep their regions.
+
+| Structure | Where, in the RA's UAC | Width |
+|---|---|---|
+| CT | centred on α 0.25, from β 0.10 to 0.90 (from near the IVC to near the SVC) | 6.6 mm |
+| PM | 15 stripes along lines of constant β, evenly spaced from β 0.15 to 0.77 (below the appendage), each from α 0.05 to the CT | 1.32 mm each |
+
+- **Where:** read from the published fibre atlas. On its lateral body
+  between β 0.3 and 0.7, the endocardial fibres run along β, as the CT's do,
+  for α 0.20 to 0.31 (65 to 81% of them within 30° of β), and across it, as
+  the PMs' do, most often for α 0.075 to 0.175. Below α 0.05 they run round
+  the tricuspid valve: the smooth vestibule, which the PMs stop short of.
+- **How wide, and how many:** the atlas is an average, which widens the CT
+  and blurs single muscles away, so these follow Wachter et al. (2015): a CT
+  7.92 mm wide at the SVC narrowing to 5.28 mm (their mean is used), and 15
+  muscles 1.32 mm wide. A width in mm is turned into one in α or β through
+  the local gradient of that coordinate, so it does not depend on the size
+  of the atrium.
+- **In a volume** the CT goes through the whole wall, and the PMs through its
+  inner half (depth up to 0.5), since they are ridges on the endocardium.
+
+On 11 four-chamber hearts (volumes holding both atria), the CT came out as
+one piece 57 to 83 mm long, 3.8 to 8.3% of the RA's volume, and the PMs
+0.9 to 2.1%, in 2 to 6 s. These are rules, not a segmentation: where the CT
+and the muscles run in a given heart is not checked against anatomy.
+
 ### Fibres in a volume
 
 On an atrial volume with volume UAC (see [Volumes](#volumes)), **Actions >

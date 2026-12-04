@@ -148,6 +148,9 @@ PLAUSIBLE_EXTENT_UM: Tuple[float, float] = (5.0e3, 5.0e5)
 
 #: Written file suffixes, in the order they are written.
 SUFFIXES: Tuple[str, ...] = (".pts", ".elem", ".lon")
+#: The key written beside the mesh when region tags are combined: which
+#: region and which class each tag stands for.
+KEY_SUFFIX: str = ".tags"
 
 # Six significant digits, not a fixed number of decimals. Mesh points are
 # single precision, which carries about seven significant digits in total, so
@@ -176,6 +179,19 @@ DEFAULT_BAND_TAG: int = 50
 INSULATION_FIELD: str = "septal_insulation"
 #: The tag the insulation is written with by default.
 DEFAULT_INSULATION_TAG: int = 51
+
+
+#: Cell field marking the right atrium's crista terminalis (1) and
+#: pectinate muscles (2) (see :mod:`ccdaf.core.uac.ra_bundles`).
+RA_BUNDLE_FIELD: str = "ra_bundle"
+#: The tags they are written with by default.
+DEFAULT_CT_TAG: int = 52
+DEFAULT_PM_TAG: int = 53
+
+
+def has_ra_bundles(dataset) -> bool:
+    """Whether *dataset* carries a crista terminalis or pectinate muscles."""
+    return _marks(dataset, RA_BUNDLE_FIELD)
 
 
 def _marks(dataset, name: str) -> bool:
@@ -266,6 +282,15 @@ class CarpExportOptions:
     #: Tag written for the septal insulation (``septal_insulation`` 1), over
     #: the region tag; ``None`` leaves them their region's tag.
     insulation_tag: Optional[int] = None
+    #: Tags written for the crista terminalis and the pectinate muscles
+    #: (``ra_bundle`` 1 and 2), over the region tag; ``None`` leaves them
+    #: their region's tag.
+    ct_tag: Optional[int] = None
+    pm_tag: Optional[int] = None
+    #: A second cell array combined with the region array: each pair of
+    #: values present gets its own tag, listed in a key file (see
+    #: :func:`combined_tags`). ``None`` writes the region array alone.
+    combine_field: Optional[str] = None
     #: Add Bachmann's bundle as a third layer (see the module notes).
     #: Needs a bilayer and the cell fields ``bb`` and ``fibre_bb``.
     bundle: bool = False
@@ -281,9 +306,14 @@ class CarpExportOptions:
     def paths(self) -> List[Path]:
         return [self.prefix.with_suffix(suffix) for suffix in SUFFIXES]
 
+    @property
+    def key_path(self) -> Path:
+        return self.prefix.with_suffix(KEY_SUFFIX)
+
     def existing(self) -> List[Path]:
-        """Those of :meth:`paths` already on disk."""
-        return [path for path in self.paths() if path.exists()]
+        """Those of :meth:`paths` (and the key, when written) already on disk."""
+        paths = self.paths() + ([self.key_path] if self.combine_field else [])
+        return [path for path in paths if path.exists()]
 
     def validate(self) -> None:
         """Raise ``ValueError`` on anything that must stop the export."""
@@ -304,9 +334,15 @@ class CarpExportOptions:
                 raise ValueError("The wall thickness must be greater than 0.")
             if self.epi_tag_offset < 0 or self.line_tag < 0:
                 raise ValueError("Tags cannot be negative.")
-        for tag in (self.band_tag, self.insulation_tag):
+        for tag in (self.band_tag, self.insulation_tag, self.ct_tag, self.pm_tag):
             if tag is not None and tag < 0:
                 raise ValueError("Tags cannot be negative.")
+        if self.combine_field:
+            if not self.region_field:
+                raise ValueError("Choose a region array to combine with "
+                                 f"'{self.combine_field}'.")
+            if self.combine_field == self.region_field:
+                raise ValueError("Combine the region array with a different one.")
         if self.bundle:
             if not self.bilayer:
                 raise ValueError("Bachmann's bundle is a third layer of a bilayer.")
@@ -335,6 +371,8 @@ class CarpExportResult:
     #: Vectors that were not unit length and were normalised on the way out.
     normalised: int = 0
     warnings: List[str] = dc_field(default_factory=list)
+    #: The key of combined tags, when one was written.
+    key_path: Optional[Path] = None
 
     def summary(self) -> str:
         text = (f"Wrote {self.paths[0].with_suffix('')}.[pts|elem|lon] — "
@@ -348,6 +386,8 @@ class CarpExportResult:
                                else f"from the mesh ({self.fibre_axes} per element)")
         if self.normalised:
             text += f", {self.normalised} normalised"
+        if self.key_path is not None:
+            text += f"; what each tag stands for is in {self.key_path.name}"
         return text + "."
 
 
@@ -401,19 +441,121 @@ def _tags(dataset, options: CarpExportOptions, n_elements: int,
           notes: List[str]) -> Optional[np.ndarray]:
     """The ``.elem`` region column, or ``None``."""
     tags = _region_tags(dataset, options, n_elements, notes)
-    for name, tag in ((INSULATION_FIELD, options.insulation_tag),
-                      (BAND_FIELD, options.band_tag)):
+    for name, value, tag in ((INSULATION_FIELD, None, options.insulation_tag),
+                             (RA_BUNDLE_FIELD, 1, options.ct_tag),
+                             (RA_BUNDLE_FIELD, 2, options.pm_tag),
+                             (BAND_FIELD, None, options.band_tag)):
         if tag is None or not _marks(dataset, name):
             continue
         marked = np.asarray(dataset.cell_data[name])
         if marked.ndim == 1 and marked.shape[0] == n_elements:
+            on = marked != 0 if value is None else marked == value
             tags = tags.copy()
-            tags[marked != 0] = int(tag)
+            tags[on] = int(tag)
     return tags
+
+
+def _whole(dataset, name: str, n_elements: int) -> np.ndarray:
+    """Cell array *name* as non-negative whole numbers, or ``ValueError``."""
+    values = np.asarray(dataset.cell_data[name])
+    if values.ndim != 1 or values.shape[0] != n_elements:
+        raise ValueError(f"'{name}' does not hold one value per element.")
+    if not np.issubdtype(values.dtype, np.integer):
+        if not np.all(np.isfinite(values)) or not np.allclose(values, np.rint(values)):
+            raise ValueError(
+                f"'{name}' holds values that are not whole "
+                "numbers, so they cannot be region tags.")
+    tags = np.rint(np.asarray(values, dtype=float)).astype(np.int64)
+    if tags.min() < 0:
+        raise ValueError(
+            f"'{name}' holds negative values "
+            f"(lowest {int(tags.min())}); a region tag cannot be negative.")
+    return tags
+
+
+def _reserved(options: CarpExportOptions) -> set:
+    """Tags the export writes for something else, which a combined tag
+    must not take."""
+    taken = {t for t in (options.band_tag, options.insulation_tag,
+                         options.ct_tag, options.pm_tag) if t is not None}
+    if options.bilayer:
+        taken.add(int(options.line_tag))
+        if options.bundle:
+            taken |= {int(options.bundle_tag), int(options.bundle_rest_tag)}
+    return taken
+
+
+def combined_tags(dataset, options: CarpExportOptions, n_elements: int
+                  ) -> Tuple[np.ndarray, List[Tuple[int, int, int]]]:
+    """``(tags, key)``: one tag per pair of values of the region array and
+    :attr:`CarpExportOptions.combine_field` present, numbered 1, 2, … in
+    order of region then class, skipping the tags the export writes for
+    something else (Bachmann's bundle, the septal insulation, the bilayer's
+    lines and bundle layer). *key* lists ``(tag, region, class)``."""
+    region = _whole(dataset, options.region_field, n_elements)
+    kind = _whole(dataset, options.combine_field, n_elements)
+    pairs, inverse = np.unique(np.column_stack([region, kind]), axis=0,
+                               return_inverse=True)
+    taken = _reserved(options)
+    numbers, tag = [], 1
+    for _ in range(len(pairs)):
+        while tag in taken:
+            tag += 1
+        numbers.append(tag)
+        tag += 1
+    numbers = np.asarray(numbers, dtype=np.int64)
+    key = [(int(n), int(r), int(c)) for n, (r, c) in zip(numbers, pairs)]
+    return numbers[np.asarray(inverse).ravel()], key
+
+
+def _region_name(dataset, value: int) -> str:
+    from ccdaf.core import tag_map
+    from ccdaf.core.atrial_labels import NAMES
+    named = tag_map.read(dataset)
+    if named and value in named:
+        return named[value].name
+    return NAMES.get(value, "")
+
+
+def write_key(path: Path, dataset, options: CarpExportOptions,
+              key: List[Tuple[int, int, int]]) -> None:
+    """The key of combined tags, as plain text one tag per line."""
+    lines = [f"# Region tags of {options.prefix.name}.elem: each is one pair of "
+             f"{options.region_field} and {options.combine_field}.",
+             f"# tag  {options.region_field}  {options.combine_field}  region"]
+    for tag, region, kind in key:
+        name = _region_name(dataset, region) if options.region_field == "elemTag" else ""
+        lines.append(f"{tag}  {region}  {kind}  {name}".rstrip())
+    extra = []
+    if options.band_tag is not None and has_band(dataset):
+        extra.append(f"{options.band_tag}: Bachmann's bundle ({BAND_FIELD}), over the pairs")
+    if options.insulation_tag is not None and has_insulation(dataset):
+        extra.append(f"{options.insulation_tag}: septal insulation ({INSULATION_FIELD}), "
+                     "over the pairs")
+    if has_ra_bundles(dataset):
+        for tag, what in ((options.ct_tag, "crista terminalis"),
+                          (options.pm_tag, "pectinate muscles")):
+            if tag is not None:
+                extra.append(f"{tag}: {what} ({RA_BUNDLE_FIELD}), over the pairs")
+    if options.bilayer:
+        extra.append(f"epicardial triangles: the tag above + {options.epi_tag_offset}")
+        extra.append(f"{options.line_tag}: the lines joining the layers")
+        if options.bundle:
+            extra.append(f"{options.bundle_tag}: the bundle layer on Bachmann's bundle; "
+                         f"{options.bundle_rest_tag}: the rest of that layer")
+    lines += [f"# {e}" for e in extra]
+    path.write_text("\n".join(lines) + "\n")
 
 
 def _region_tags(dataset, options: CarpExportOptions, n_elements: int,
                  notes: List[str]) -> np.ndarray:
+    if options.combine_field:
+        tags, key = combined_tags(dataset, options, n_elements)
+        if tags.max() > MAX_TAG:
+            notes.append(
+                f"The highest region tag is {int(tags.max())}. Older CARP versions "
+                f"store the tag as 0 to {MAX_TAG}, and will not read it.")
+        return tags
     if not options.region_field:
         notes.append(
             f"No region array was chosen, so every element is written with tag "
@@ -421,20 +563,7 @@ def _region_tags(dataset, options: CarpExportOptions, n_elements: int,
             "normally the healthy ones. Any material regions the mesh carries "
             "are left out of the file.")
         return np.full(n_elements, DEFAULT_TAG, dtype=np.int64)
-    values = np.asarray(dataset.cell_data[options.region_field])
-    if values.ndim != 1 or values.shape[0] != n_elements:
-        raise ValueError(
-            f"'{options.region_field}' does not hold one value per element.")
-    if not np.issubdtype(values.dtype, np.integer):
-        if not np.all(np.isfinite(values)) or not np.allclose(values, np.rint(values)):
-            raise ValueError(
-                f"'{options.region_field}' holds values that are not whole "
-                "numbers, so they cannot be region tags.")
-    tags = np.rint(np.asarray(values, dtype=float)).astype(np.int64)
-    if tags.min() < 0:
-        raise ValueError(
-            f"'{options.region_field}' holds negative values "
-            f"(lowest {int(tags.min())}); a region tag cannot be negative.")
+    tags = _whole(dataset, options.region_field, n_elements)
     if tags.max() > MAX_TAG:
         notes.append(
             f"The highest region tag is {int(tags.max())}. Older CARP versions "
@@ -634,7 +763,8 @@ def write_bilayer(dataset, options: CarpExportOptions, *,
         paths=[points_path, elements_path, fibres_path],
         n_points=len(points), n_elements=n_elements, element_code="Tr+Ln",
         tags=counts, fibre_axes=1, placeholder_fibres=False,
-        normalised=n1 + n2, warnings=notes)
+        normalised=n1 + n2, warnings=notes,
+        key_path=_key(dataset, options, n_tri, dry_run))
 
 
 def write_carp(dataset, options: CarpExportOptions, *,
@@ -697,11 +827,24 @@ def write_carp(dataset, options: CarpExportOptions, *,
         paths=[points_path, elements_path, fibres_path],
         n_points=len(points), n_elements=n_elements, element_code=code,
         tags=counts, fibre_axes=axes, placeholder_fibres=placeholder,
-        normalised=normalised, warnings=notes)
+        normalised=normalised, warnings=notes,
+        key_path=_key(dataset, options, n_elements, dry_run))
+
+
+def _key(dataset, options: CarpExportOptions, n_elements: int,
+         dry_run: bool) -> Optional[Path]:
+    """Write the key of combined tags, when they were combined."""
+    if not options.combine_field:
+        return None
+    if not dry_run:
+        write_key(options.key_path, dataset, options,
+                  combined_tags(dataset, options, n_elements)[1])
+    return options.key_path
 
 
 __all__ = [
-    "ELEMENT_CODE", "DEFAULT_SCALE", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
+    "ELEMENT_CODE", "DEFAULT_SCALE", "KEY_SUFFIX", "RA_BUNDLE_FIELD",
+    "DEFAULT_CT_TAG", "DEFAULT_PM_TAG", "has_ra_bundles", "combined_tags", "write_key", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
     "has_insulation", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
     "BILAYER_FIBRES", "bilayer_availability", "write_bilayer",
     "BUNDLE_FIELDS", "bundle_availability",

@@ -14,11 +14,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from ccdaf.core.carp_export import (
     BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG,
-    DEFAULT_INSULATION_TAG, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
+    DEFAULT_CT_TAG, DEFAULT_INSULATION_TAG, DEFAULT_PM_TAG, RA_BUNDLE_FIELD,
+    has_ra_bundles, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
     FIBRE_FIELDS, PLACEHOLDER_FIBRE, SHEET_FIELDS, SUFFIXES,
     bilayer_availability, bundle_availability, direction_fields, has_band,
     region_fields, write_carp,
@@ -116,6 +118,23 @@ class CarpExportDialog(QtWidgets.QDialog):
         form.addWidget(self.cmb_region, row, 1, 1, 2)
         row += 1
 
+        # A second array combined with the region array: a tag per pair,
+        # with a key file saying what each stands for.
+        form.addWidget(QtWidgets.QLabel("combined with"), row, 0)
+        self.cmb_combine = QtWidgets.QComboBox()
+        self.cmb_combine.addItem("(nothing)", NONE_ENTRY)
+        for name in region_fields(dataset):
+            self.cmb_combine.addItem(name, name)
+        self.cmb_combine.setToolTip(
+            "Combine the region array with a second one, for example elemTag "
+            "with tissueTag: each pair of values present gets its own tag "
+            "(1, 2, …), and a key file (.tags) beside the mesh says which "
+            "region and which class each tag stands for.")
+        form.addWidget(self.cmb_combine, row, 1, 1, 2)
+        row += 1
+        self.cmb_region.currentIndexChanged.connect(self._sync_combine)
+        self._sync_combine()
+
         # Bachmann's bundle, when the atrial fibres drew one: its elements
         # can be written with a tag of their own, over the region tag.
         self.chk_band = QtWidgets.QCheckBox("Bachmann's bundle as tag")
@@ -160,6 +179,30 @@ class CarpExportDialog(QtWidgets.QDialog):
         else:
             self.chk_insulation.hide()
             self.spn_insulation.hide()
+
+        # The right atrium's crista terminalis and pectinate muscles, each
+        # with a tag of its own over the region tag.
+        self.chk_ct, self.spn_ct = self._tag_row(
+            "Crista terminalis as tag", DEFAULT_CT_TAG,
+            f"Write the crista terminalis ({RA_BUNDLE_FIELD} 1) with this tag, "
+            "over the region tag.")
+        self.chk_pm, self.spn_pm = self._tag_row(
+            "Pectinate muscles as tag", DEFAULT_PM_TAG,
+            f"Write the pectinate muscles ({RA_BUNDLE_FIELD} 2) with this tag, "
+            "over the region tag.")
+        for chk, spn, value in ((self.chk_ct, self.spn_ct, 1),
+                                (self.chk_pm, self.spn_pm, 2)):
+            present = has_ra_bundles(dataset) and bool(np.any(
+                np.asarray(dataset.cell_data[RA_BUNDLE_FIELD]) == value))
+            if present:
+                chk.setChecked(True)
+                form.addWidget(chk, row, 0, 1, 2)
+                form.addWidget(spn, row, 2)
+                row += 1
+                chk.toggled.connect(spn.setEnabled)
+            else:
+                chk.hide()
+                spn.hide()
 
         form.addWidget(QtWidgets.QLabel("fibres"), row, 0)
         self.cmb_fibre = QtWidgets.QComboBox()
@@ -310,6 +353,27 @@ class CarpExportDialog(QtWidgets.QDialog):
         self.box_bundle.setVisible(self._bundle())
         self.adjustSize()
 
+    @staticmethod
+    def _tag_row(text: str, value: int, tip: str):
+        chk = QtWidgets.QCheckBox(text)
+        spn = QtWidgets.QSpinBox()
+        spn.setRange(0, 9999)
+        spn.setValue(value)
+        spn.setMaximumWidth(90)
+        chk.setToolTip(tip)
+        spn.setToolTip(tip)
+        return chk, spn
+
+    def _sync_combine(self, *_args) -> None:
+        """Combining needs a region array, and a different one to pair it with."""
+        region = self.cmb_region.currentData()
+        self.cmb_combine.setEnabled(region is not None and self.cmb_combine.count() > 2)
+        if self.cmb_combine.currentData() in (region,) and region is not None:
+            self.cmb_combine.setCurrentIndex(0)
+        model = self.cmb_combine.model()
+        for i in range(1, self.cmb_combine.count()):
+            model.item(i).setEnabled(self.cmb_combine.itemData(i) != region)
+
     def _sync_sheets(self, *_args) -> None:
         """A sheet direction means nothing without a fibre to go with it,
         and a bilayer's surfaces carry none."""
@@ -343,6 +407,8 @@ class CarpExportDialog(QtWidgets.QDialog):
             name=self.txt_name.text().strip(),
             scale=self.spn_scale.value(),
             region_field=self.cmb_region.currentData(),
+            combine_field=(self.cmb_combine.currentData()
+                           if self.cmb_combine.isEnabled() else None),
             fibre_field=None if bilayer else self.cmb_fibre.currentData(),
             sheet_field=(self.cmb_sheet.currentData()
                          if self.cmb_sheet.isEnabled() and not bilayer else None),
@@ -353,6 +419,10 @@ class CarpExportDialog(QtWidgets.QDialog):
             line_tag=self.spn_line_tag.value(),
             band_tag=(self.spn_band.value() if has_band(self._dataset)
                       and self.chk_band.isChecked() else None),
+            ct_tag=(self.spn_ct.value() if self.chk_ct.isChecked()
+                    and not self.chk_ct.isHidden() else None),
+            pm_tag=(self.spn_pm.value() if self.chk_pm.isChecked()
+                    and not self.chk_pm.isHidden() else None),
             insulation_tag=(self.spn_insulation.value()
                             if has_insulation(self._dataset)
                             and self.chk_insulation.isChecked() else None),

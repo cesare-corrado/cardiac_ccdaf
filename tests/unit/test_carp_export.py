@@ -247,3 +247,58 @@ def test_the_default_scale_follows_the_mesh_units(factor, unit, scale):
 
 def test_without_a_mesh_the_default_scale_is_for_millimetres():
     assert ce.default_scale(None) == (ce.DEFAULT_SCALE, "mm")
+
+
+def _regions_and_classes():
+    grid = _tets()
+    n = grid.n_cells
+    grid.cell_data["elemTag"] = np.where(np.arange(n) < n // 2, 1, 11).astype(np.int32)
+    grid.cell_data["tissueTag"] = (np.arange(n) % 3 == 0).astype(np.int32)
+    grid.cell_data["fiber"] = np.tile([1.0, 0.0, 0.0], (n, 1))
+    return grid
+
+
+def test_combined_tags_number_each_pair_and_write_a_key(tmp_path):
+    grid = _regions_and_classes()
+    options = _options(tmp_path, region_field="elemTag", combine_field="tissueTag",
+                       fibre_field="fiber")
+    result = ce.write_carp(grid, options)
+    region = np.asarray(grid.cell_data["elemTag"])
+    kind = np.asarray(grid.cell_data["tissueTag"])
+    tags = np.array([int(r.split()[-1]) for r in _lines(options.paths()[1])[1:]])
+    expected = {(1, 0): 1, (1, 1): 2, (11, 0): 3, (11, 1): 4}
+    assert np.array_equal(tags, [expected[(r, k)] for r, k in zip(region, kind)])
+    key = _lines(options.key_path)
+    assert key[2:] == ["1  1  0  LA body", "2  1  1  LA body",
+                       "3  11  0  LSPV", "4  11  1  LSPV"]
+    assert result.key_path == options.key_path and "mesh.tags" in result.summary()
+
+
+def test_combined_tags_skip_the_tags_written_for_something_else(tmp_path):
+    grid = _regions_and_classes()
+    options = _options(tmp_path, region_field="elemTag", combine_field="tissueTag",
+                       band_tag=2, insulation_tag=3)
+    tags, key = ce.combined_tags(grid, options, grid.n_cells)
+    assert [k[0] for k in key] == [1, 4, 5, 6]
+
+
+def test_a_dry_run_writes_no_key(tmp_path):
+    grid = _regions_and_classes()
+    options = _options(tmp_path, region_field="elemTag", combine_field="tissueTag")
+    assert ce.write_carp(grid, options, dry_run=True).key_path == options.key_path
+    assert not options.key_path.exists()
+
+
+@pytest.mark.parametrize("changes, message", [
+    (dict(combine_field="tissueTag"), "region array to combine"),
+    (dict(region_field="tissueTag", combine_field="tissueTag"), "different one"),
+])
+def test_combining_needs_two_arrays(tmp_path, changes, message):
+    with pytest.raises(ValueError, match=message):
+        _options(tmp_path, **changes).validate()
+
+
+def test_an_existing_key_is_asked_about(tmp_path):
+    options = _options(tmp_path, region_field="elemTag", combine_field="tissueTag")
+    options.key_path.write_text("old")
+    assert options.key_path in options.existing()

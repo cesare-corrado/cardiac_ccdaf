@@ -249,6 +249,12 @@ reader written for files without the column has to skip the last field of each
 row. Tags must be whole and non-negative; above 255 CCDAF warns, because older
 CARP versions held the tag in an unsigned char.
 
+When the region tag is [combined with a second
+array](user-guide/export.md#combining-two-arrays), the tags are numbers 1,
+2, … standing for pairs of values, and a plain-text key `<name>.tags` is
+written beside the three files: comment lines starting with `#`, then one line
+per tag, `tag region class name`.
+
 A mesh with no fibre field is written with the fibre-only form and `(1, 0, 0)`
 everywhere, which is valid only for isotropic conductivity. Vectors that are
 not unit length are normalised in the file, never in the mesh.
