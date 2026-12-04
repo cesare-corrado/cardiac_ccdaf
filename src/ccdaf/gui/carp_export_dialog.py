@@ -14,11 +14,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from ccdaf.core.carp_export import (
     BAND_FIELD, CarpExportOptions, CarpExportResult, DEFAULT_BAND_TAG,
-    DEFAULT_INSULATION_TAG, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
+    DEFAULT_CT_TAG, DEFAULT_INSULATION_TAG, DEFAULT_PM_TAG, RA_BUNDLE_FIELD,
+    has_ra_bundles, default_scale, DEFAULT_TAG, INSULATION_FIELD, has_insulation,
     FIBRE_FIELDS, PLACEHOLDER_FIBRE, SHEET_FIELDS, SUFFIXES,
     bilayer_availability, bundle_availability, direction_fields, has_band,
     region_fields, write_carp,
@@ -178,6 +180,30 @@ class CarpExportDialog(QtWidgets.QDialog):
             self.chk_insulation.hide()
             self.spn_insulation.hide()
 
+        # The right atrium's crista terminalis and pectinate muscles, each
+        # with a tag of its own over the region tag.
+        self.chk_ct, self.spn_ct = self._tag_row(
+            "Crista terminalis as tag", DEFAULT_CT_TAG,
+            f"Write the crista terminalis ({RA_BUNDLE_FIELD} 1) with this tag, "
+            "over the region tag.")
+        self.chk_pm, self.spn_pm = self._tag_row(
+            "Pectinate muscles as tag", DEFAULT_PM_TAG,
+            f"Write the pectinate muscles ({RA_BUNDLE_FIELD} 2) with this tag, "
+            "over the region tag.")
+        for chk, spn, value in ((self.chk_ct, self.spn_ct, 1),
+                                (self.chk_pm, self.spn_pm, 2)):
+            present = has_ra_bundles(dataset) and bool(np.any(
+                np.asarray(dataset.cell_data[RA_BUNDLE_FIELD]) == value))
+            if present:
+                chk.setChecked(True)
+                form.addWidget(chk, row, 0, 1, 2)
+                form.addWidget(spn, row, 2)
+                row += 1
+                chk.toggled.connect(spn.setEnabled)
+            else:
+                chk.hide()
+                spn.hide()
+
         form.addWidget(QtWidgets.QLabel("fibres"), row, 0)
         self.cmb_fibre = QtWidgets.QComboBox()
         self.cmb_fibre.addItem(f"placeholder {PLACEHOLDER_FIBRE}", NONE_ENTRY)
@@ -327,6 +353,17 @@ class CarpExportDialog(QtWidgets.QDialog):
         self.box_bundle.setVisible(self._bundle())
         self.adjustSize()
 
+    @staticmethod
+    def _tag_row(text: str, value: int, tip: str):
+        chk = QtWidgets.QCheckBox(text)
+        spn = QtWidgets.QSpinBox()
+        spn.setRange(0, 9999)
+        spn.setValue(value)
+        spn.setMaximumWidth(90)
+        chk.setToolTip(tip)
+        spn.setToolTip(tip)
+        return chk, spn
+
     def _sync_combine(self, *_args) -> None:
         """Combining needs a region array, and a different one to pair it with."""
         region = self.cmb_region.currentData()
@@ -382,6 +419,10 @@ class CarpExportDialog(QtWidgets.QDialog):
             line_tag=self.spn_line_tag.value(),
             band_tag=(self.spn_band.value() if has_band(self._dataset)
                       and self.chk_band.isChecked() else None),
+            ct_tag=(self.spn_ct.value() if self.chk_ct.isChecked()
+                    and not self.chk_ct.isHidden() else None),
+            pm_tag=(self.spn_pm.value() if self.chk_pm.isChecked()
+                    and not self.chk_pm.isHidden() else None),
             insulation_tag=(self.spn_insulation.value()
                             if has_insulation(self._dataset)
                             and self.chk_insulation.isChecked() else None),

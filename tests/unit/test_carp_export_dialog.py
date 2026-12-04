@@ -208,3 +208,20 @@ def test_combining_is_offered_with_a_region_array(qapp, tmp_path):
     dlg.cmb_region.setCurrentIndex(dlg.cmb_region.findData(None))
     assert not dlg.cmb_combine.isEnabled() and dlg.options().combine_field is None
     assert dlg.cmb_combine.toolTip().strip()
+
+
+def test_ct_and_pm_boxes_show_only_with_their_field(qapp, tmp_path):
+    from ccdaf.core import carp_export as ce
+    plain = _dialog(tmp_path)
+    assert plain.chk_ct.isHidden() and plain.chk_pm.isHidden()
+    assert plain.options().ct_tag is None and plain.options().pm_tag is None
+    grid = _grid()
+    marks = np.zeros(grid.n_cells, np.int32)
+    marks[:2] = 1
+    marks[2:4] = 2
+    grid.cell_data[ce.RA_BUNDLE_FIELD] = marks
+    dlg = CarpExportDialog(grid, start_dir=str(tmp_path), default_name="mesh")
+    assert not dlg.chk_ct.isHidden() and not dlg.chk_pm.isHidden()
+    assert (dlg.options().ct_tag, dlg.options().pm_tag) == (ce.DEFAULT_CT_TAG, ce.DEFAULT_PM_TAG)
+    dlg.chk_pm.setChecked(False)
+    assert dlg.options().pm_tag is None

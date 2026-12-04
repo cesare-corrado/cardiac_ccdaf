@@ -181,6 +181,19 @@ INSULATION_FIELD: str = "septal_insulation"
 DEFAULT_INSULATION_TAG: int = 51
 
 
+#: Cell field marking the right atrium's crista terminalis (1) and
+#: pectinate muscles (2) (see :mod:`ccdaf.core.uac.ra_bundles`).
+RA_BUNDLE_FIELD: str = "ra_bundle"
+#: The tags they are written with by default.
+DEFAULT_CT_TAG: int = 52
+DEFAULT_PM_TAG: int = 53
+
+
+def has_ra_bundles(dataset) -> bool:
+    """Whether *dataset* carries a crista terminalis or pectinate muscles."""
+    return _marks(dataset, RA_BUNDLE_FIELD)
+
+
 def _marks(dataset, name: str) -> bool:
     return (dataset is not None and name in dataset.cell_data
             and bool(np.any(np.asarray(dataset.cell_data[name]))))
@@ -269,6 +282,11 @@ class CarpExportOptions:
     #: Tag written for the septal insulation (``septal_insulation`` 1), over
     #: the region tag; ``None`` leaves them their region's tag.
     insulation_tag: Optional[int] = None
+    #: Tags written for the crista terminalis and the pectinate muscles
+    #: (``ra_bundle`` 1 and 2), over the region tag; ``None`` leaves them
+    #: their region's tag.
+    ct_tag: Optional[int] = None
+    pm_tag: Optional[int] = None
     #: A second cell array combined with the region array: each pair of
     #: values present gets its own tag, listed in a key file (see
     #: :func:`combined_tags`). ``None`` writes the region array alone.
@@ -316,7 +334,7 @@ class CarpExportOptions:
                 raise ValueError("The wall thickness must be greater than 0.")
             if self.epi_tag_offset < 0 or self.line_tag < 0:
                 raise ValueError("Tags cannot be negative.")
-        for tag in (self.band_tag, self.insulation_tag):
+        for tag in (self.band_tag, self.insulation_tag, self.ct_tag, self.pm_tag):
             if tag is not None and tag < 0:
                 raise ValueError("Tags cannot be negative.")
         if self.combine_field:
@@ -424,6 +442,8 @@ def _tags(dataset, options: CarpExportOptions, n_elements: int,
     """The ``.elem`` region column, or ``None``."""
     tags = _region_tags(dataset, options, n_elements, notes)
     for name, value, tag in ((INSULATION_FIELD, None, options.insulation_tag),
+                             (RA_BUNDLE_FIELD, 1, options.ct_tag),
+                             (RA_BUNDLE_FIELD, 2, options.pm_tag),
                              (BAND_FIELD, None, options.band_tag)):
         if tag is None or not _marks(dataset, name):
             continue
@@ -456,7 +476,8 @@ def _whole(dataset, name: str, n_elements: int) -> np.ndarray:
 def _reserved(options: CarpExportOptions) -> set:
     """Tags the export writes for something else, which a combined tag
     must not take."""
-    taken = {t for t in (options.band_tag, options.insulation_tag) if t is not None}
+    taken = {t for t in (options.band_tag, options.insulation_tag,
+                         options.ct_tag, options.pm_tag) if t is not None}
     if options.bilayer:
         taken.add(int(options.line_tag))
         if options.bundle:
@@ -511,6 +532,11 @@ def write_key(path: Path, dataset, options: CarpExportOptions,
     if options.insulation_tag is not None and has_insulation(dataset):
         extra.append(f"{options.insulation_tag}: septal insulation ({INSULATION_FIELD}), "
                      "over the pairs")
+    if has_ra_bundles(dataset):
+        for tag, what in ((options.ct_tag, "crista terminalis"),
+                          (options.pm_tag, "pectinate muscles")):
+            if tag is not None:
+                extra.append(f"{tag}: {what} ({RA_BUNDLE_FIELD}), over the pairs")
     if options.bilayer:
         extra.append(f"epicardial triangles: the tag above + {options.epi_tag_offset}")
         extra.append(f"{options.line_tag}: the lines joining the layers")
@@ -817,7 +843,8 @@ def _key(dataset, options: CarpExportOptions, n_elements: int,
 
 
 __all__ = [
-    "ELEMENT_CODE", "DEFAULT_SCALE", "KEY_SUFFIX", "combined_tags", "write_key", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
+    "ELEMENT_CODE", "DEFAULT_SCALE", "KEY_SUFFIX", "RA_BUNDLE_FIELD",
+    "DEFAULT_CT_TAG", "DEFAULT_PM_TAG", "has_ra_bundles", "combined_tags", "write_key", "INSULATION_FIELD", "DEFAULT_INSULATION_TAG",
     "has_insulation", "default_scale", "FIBRE_FIELDS", "SHEET_FIELDS",
     "BILAYER_FIBRES", "bilayer_availability", "write_bilayer",
     "BUNDLE_FIELDS", "bundle_availability",

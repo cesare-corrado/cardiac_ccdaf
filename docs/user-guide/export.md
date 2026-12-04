@@ -92,6 +92,20 @@ by default). Give that tag a near-zero conductivity in the simulation, and
 activation crosses between the atria only through the band. Where an
 element is in both, the band's tag wins (by construction there is none).
 
+### Crista terminalis and pectinate muscles
+
+On an atrium whose crista terminalis and pectinate muscles were tagged
+(the cell field `ra_bundle`, see
+[Crista terminalis and pectinate muscles](uac.md#crista-terminalis-and-pectinate-muscles)),
+the window shows **Crista terminalis as tag** (52 by default) and
+**Pectinate muscles as tag** (53). Their elements are written with that tag
+over the region tag, so a simulation can give each its own conductivity.
+Untick a box to leave those elements their region's tag. In a bilayer they
+are tags of the endocardial layer, and their epicardial copies get the
+epicardial offset like every other tag (152, 153). Where an element is in
+more than one of these, Bachmann's bundle wins, then the muscles, then the
+septal insulation.
+
 ### Fibres
 
 With no fibre field the file is written in the fibre-only form with every
