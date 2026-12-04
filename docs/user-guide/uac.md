@@ -297,7 +297,10 @@ contact is kept through a remesh that keeps the interface.
    averaged. α and β follow each atrium's convention, as on a surface.
 3. In each half, one Laplace problem per coordinate carries α and β from the
    endocardium into the wall, with no condition on the rims or between the
-   halves.
+   halves. Each surface node then takes back the value of the half its
+   triangles are in, so the endocardium keeps the surface map exactly.
+   α and β stay in [0, 1]: a value just beyond the map's edge is put back
+   on it.
 4. The depth is one Laplace problem: 0 on the endocardium, 1 on the
    epicardium.
 
@@ -325,7 +328,7 @@ follows tetrahedron faces in steps rather than the cut itself.
 
 | Field | On | Meaning |
 |---|---|---|
-| `uac_alpha`, `uac_beta` | nodes | the coordinates; on the face between the halves, the posterior value |
+| `uac_alpha`, `uac_beta` | nodes | the coordinates, in [0, 1]; on a surface node, its half's surface value; inside, on the face between the halves, the posterior value |
 | `uac_depth` | nodes | 0 endocardium, 1 epicardium |
 | `uac_alpha_tet`, `uac_beta_tet` | tetrahedra | each tetrahedron's mean in its own half: exact on both sides of the cut |
 | `uac_atrium` | tetrahedra | -1 for the LA, +1 for the RA |

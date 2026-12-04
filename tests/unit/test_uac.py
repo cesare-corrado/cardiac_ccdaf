@@ -252,8 +252,18 @@ def test_a_run_is_fold_free_and_on_template(run, done):
     assert run.solver == solvers.available()[0]
     assert run.alpha.shape == (done.n_points,) and run.beta.shape == (done.n_points,)
     assert np.isfinite(run.alpha).all() and np.isfinite(run.beta).all()
-    assert run.alpha.min() >= -1e-6 and run.alpha.max() <= 1 + 1e-6
-    assert run.beta.min() >= -1e-6 and run.beta.max() <= 1 + 1e-6
+    assert run.alpha.min() >= 0 and run.alpha.max() <= 1
+    assert run.beta.min() >= 0 and run.beta.max() <= 1
+    for h in a.halves:                      # the values a volume is carried from
+        assert h.uv.min() >= 0 and h.uv.max() <= 1
+
+
+def test_edge_points_just_off_the_map_are_put_back_on_it():
+    from types import SimpleNamespace
+    from ccdaf.core.uac.pipeline import _clamp
+    uv = np.array([[-0.005, 0.3], [1.004, 0.7], [0.5, -0.002], [0.2, 1.001], [0.4, 0.6]])
+    _clamp(SimpleNamespace(halves=[SimpleNamespace(uv=uv)]))
+    assert np.allclose(uv, [[0, 0.3], [1, 0.7], [0.5, 0], [0.2, 1], [0.4, 0.6]])
 
 
 def test_veins_and_appendage_land_in_their_template_places(run, done):
