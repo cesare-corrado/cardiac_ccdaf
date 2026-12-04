@@ -565,6 +565,8 @@ def _compute_one(grid, atrium: str, epicardium: str, *, options=None,
         alpha[nodes], beta[nodes] = a, b
         alpha_tet[sel], beta_tet[sel] = a[loc].mean(1), b[loc].mean(1)
         jac[sel] = _jacobians(X[nodes], loc, a, b, depth[nodes])
+    _keep_held(alpha, beta, (endo_values[1], epi_values[1]),
+               (endo_values[0], epi_values[0]))
 
     # A tetrahedron is folded when (α, β, depth) turn it inside out: its
     # Jacobian has the sign opposite to most tetrahedra's.
@@ -581,6 +583,29 @@ def _compute_one(grid, atrium: str, epicardium: str, *, options=None,
                      seconds=time.time() - t0, notes=notes, folded=folded,
                      folded_mask=folded_mask,
                      owner=np.full(len(tets), SIGN[atrium], dtype=np.int32))
+
+
+def _keep_held(alpha: np.ndarray, beta: np.ndarray, *sides) -> None:
+    """Put back the surface values each half holds, in place; *sides* are
+    each half's sources of node -> (α, β), the posterior's last.
+
+    A surface node one half holds can also lie on a tetrahedron of the
+    other half, whose solve leaves it free and writes its own value there;
+    near the cut that value can be far from the held one and flip the
+    node's triangles on the endocardium's flat map. All of its surface triangles are in the half that holds it, so it keeps
+    that half's value; on the cut, held by both, the posterior's.
+
+    A surface node no half holds (the repair dropped it) is free in both
+    solves and can overshoot the map's edge by about 0.005: it is put back
+    on the edge, so α and β stay in [0, 1]."""
+    for sources in sides:
+        for source in sources:
+            if source:
+                n = np.fromiter(source.keys(), dtype=np.int64, count=len(source))
+                v = np.array(list(source.values()), dtype=float)
+                alpha[n], beta[n] = v[:, 0], v[:, 1]
+    np.clip(alpha, 0.0, 1.0, out=alpha)
+    np.clip(beta, 0.0, 1.0, out=beta)
 
 
 def _jacobians(X: np.ndarray, tets: np.ndarray, *fields: np.ndarray) -> np.ndarray:

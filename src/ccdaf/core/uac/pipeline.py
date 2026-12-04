@@ -335,6 +335,7 @@ def run_atrium(atrium: Atrium, points: np.ndarray, triangles: np.ndarray, tags: 
         raise UacError(first_error or "No valid cut.")
 
     _match_cut(best)
+    _clamp(best)
     alpha, beta = _on_points(best, n0, surf.t)
     # count folds on the map the stored values draw, so none is missed
     for h, k in zip(sorted(best.halves, key=lambda h: h.side), stored_folds(alpha, beta, surf.t)):
@@ -387,6 +388,16 @@ def _match_cut(att: Attempt) -> None:
         if i is not None:
             a, b = post.uv[i]
             ant.uv[j] = (a, 1.0 - b if b < 0.5 else b)
+
+
+def _clamp(att: Attempt) -> None:
+    """Keep every value in [0, 1]. The map's edge points are held by a stiff
+    spring, not pinned, so a few end up just outside the edge (by up to
+    about 0.005). By the definition of the coordinates they lie on it, so
+    they are put back on it. The volume's α and β are carried from these
+    values, so they stay in [0, 1] too."""
+    for h in att.halves:
+        np.clip(h.uv, 0.0, 1.0, out=h.uv)
 
 
 def _on_points(att: Attempt, n0: int, t: np.ndarray):

@@ -121,3 +121,16 @@ def test_the_right_atrium_s_halves_are_turned_to_its_own_frame():
     ra, _ = vu._halves(run, P, vol, "RA")
     assert la[0][10] == (0.2, 0.9) and la[1][11] == (0.7, 0.3)
     assert ra[0][10] == (0.9, 0.2) and ra[1][11] == (0.3, 0.7)
+
+
+def test_a_held_surface_node_keeps_its_half_s_value_and_all_stay_on_the_map():
+    """The other half's solve leaves a held node free and writes its own
+    value there; the held value comes back, the posterior's on the cut,
+    and a node no half holds is put back on the map's edge."""
+    alpha = np.array([0.95, 0.40, 0.50, -0.004, 0.3])
+    beta = np.array([0.10, 0.20, 0.30, 1.002, 0.6])
+    anterior = {0: (0.20, 0.90), 2: (0.55, 0.70)}       # node 2 on the cut
+    posterior = {1: (0.40, 0.20), 2: (0.55, 0.30)}
+    vu._keep_held(alpha, beta, (anterior, {}), (posterior, {}))
+    assert np.allclose(alpha, [0.20, 0.40, 0.55, 0.0, 0.3])
+    assert np.allclose(beta, [0.90, 0.20, 0.30, 1.0, 0.6])
