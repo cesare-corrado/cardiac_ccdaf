@@ -116,6 +116,23 @@ class CarpExportDialog(QtWidgets.QDialog):
         form.addWidget(self.cmb_region, row, 1, 1, 2)
         row += 1
 
+        # A second array combined with the region array: a tag per pair,
+        # with a key file saying what each stands for.
+        form.addWidget(QtWidgets.QLabel("combined with"), row, 0)
+        self.cmb_combine = QtWidgets.QComboBox()
+        self.cmb_combine.addItem("(nothing)", NONE_ENTRY)
+        for name in region_fields(dataset):
+            self.cmb_combine.addItem(name, name)
+        self.cmb_combine.setToolTip(
+            "Combine the region array with a second one, for example elemTag "
+            "with tissueTag: each pair of values present gets its own tag "
+            "(1, 2, …), and a key file (.tags) beside the mesh says which "
+            "region and which class each tag stands for.")
+        form.addWidget(self.cmb_combine, row, 1, 1, 2)
+        row += 1
+        self.cmb_region.currentIndexChanged.connect(self._sync_combine)
+        self._sync_combine()
+
         # Bachmann's bundle, when the atrial fibres drew one: its elements
         # can be written with a tag of their own, over the region tag.
         self.chk_band = QtWidgets.QCheckBox("Bachmann's bundle as tag")
@@ -310,6 +327,16 @@ class CarpExportDialog(QtWidgets.QDialog):
         self.box_bundle.setVisible(self._bundle())
         self.adjustSize()
 
+    def _sync_combine(self, *_args) -> None:
+        """Combining needs a region array, and a different one to pair it with."""
+        region = self.cmb_region.currentData()
+        self.cmb_combine.setEnabled(region is not None and self.cmb_combine.count() > 2)
+        if self.cmb_combine.currentData() in (region,) and region is not None:
+            self.cmb_combine.setCurrentIndex(0)
+        model = self.cmb_combine.model()
+        for i in range(1, self.cmb_combine.count()):
+            model.item(i).setEnabled(self.cmb_combine.itemData(i) != region)
+
     def _sync_sheets(self, *_args) -> None:
         """A sheet direction means nothing without a fibre to go with it,
         and a bilayer's surfaces carry none."""
@@ -343,6 +370,8 @@ class CarpExportDialog(QtWidgets.QDialog):
             name=self.txt_name.text().strip(),
             scale=self.spn_scale.value(),
             region_field=self.cmb_region.currentData(),
+            combine_field=(self.cmb_combine.currentData()
+                           if self.cmb_combine.isEnabled() else None),
             fibre_field=None if bilayer else self.cmb_fibre.currentData(),
             sheet_field=(self.cmb_sheet.currentData()
                          if self.cmb_sheet.isEnabled() and not bilayer else None),

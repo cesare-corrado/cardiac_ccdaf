@@ -194,3 +194,17 @@ def test_the_band_and_insulation_boxes_show_only_with_their_fields(qapp, tmp_pat
         ce.DEFAULT_BAND_TAG, ce.DEFAULT_INSULATION_TAG)
     dlg.chk_insulation.setChecked(False)
     assert dlg.options().insulation_tag is None
+
+
+def test_combining_is_offered_with_a_region_array(qapp, tmp_path):
+    dlg = _dialog(tmp_path)
+    dlg.cmb_region.setCurrentIndex(dlg.cmb_region.findData("elemTag"))
+    assert dlg.cmb_combine.isEnabled()
+    dlg.cmb_combine.setCurrentIndex(dlg.cmb_combine.findData("tissueTag"))
+    assert dlg.options().combine_field == "tissueTag"
+    # the region array itself cannot be its own partner
+    i = dlg.cmb_combine.findData("elemTag")
+    assert not dlg.cmb_combine.model().item(i).isEnabled()
+    dlg.cmb_region.setCurrentIndex(dlg.cmb_region.findData(None))
+    assert not dlg.cmb_combine.isEnabled() and dlg.options().combine_field is None
+    assert dlg.cmb_combine.toolTip().strip()

@@ -15,6 +15,7 @@ loaded, surface or volume.
 | **file name** | The prefix of all three files, without a suffix. |
 | **scale factor** | Point coordinates are multiplied by this. CARP works in micrometres, so a mesh in millimetres needs **1000**. The dialog starts from the unit that makes the mesh heart-sized and shows it beside the box: **1000** for millimetres, **10000** for centimetres, **1** for micrometres. |
 | **region tag** | The cell array written as the `.elem` region column. Only whole-numbered arrays are offered, so `tissueTag` and `elemTag` qualify and a measured field does not. It starts on `tissueTag` when the mesh has one. With *(none)* the column is still written, as 0 for every element. |
+| **combined with** | A second whole-numbered array paired with the region tag, or *(nothing)*. See [Combining two arrays](#combining-two-arrays). |
 | **fibres** | The direction written to `.lon`, or the placeholder. Only the names the project treats as directions are offered (`fiber`, `fibre`, and the atrial `fibre_endo`, `fibre_epi`). |
 | **sheets** | A second direction per element (`sheet`), which makes the `.lon` header 2. It needs a fibre direction, so it stays greyed until one is chosen. |
 
@@ -46,6 +47,31 @@ Two things to know:
   Choosing *(none)* therefore writes 0 for every element, which is the region a
   simulation's default (normally healthy) properties sit in. A reader written
   for files without the column has to skip the last field of each row.
+
+### Combining two arrays
+
+A simulation often needs two labellings at once: where an element is
+(`elemTag`: the LA body, each vein, the LAA) and what it is (`tissueTag`:
+normal or fibrotic, see [Tissue properties](tissue-properties.md)). Choose one
+as the **region tag** and the other in **combined with**. Each pair of values
+present then gets its own tag, numbered 1, 2, … in order of region, then
+class, and a key file `<name>.tags` beside the mesh says what each stands for:
+
+```
+# Region tags of la.elem: each is one pair of elemTag and tissueTag.
+# tag  elemTag  tissueTag  region
+1  1  1  LA body
+2  1  2  LA body
+3  11  0  LSPV
+```
+
+- **Tags the export writes for something else are skipped**: Bachmann's
+  bundle and the septal insulation, and in a bilayer the line tag and the
+  bundle layer's two tags. The key lists those too, and the epicardial offset
+  of a bilayer.
+- **Numbering follows what is present**, so the same pair can get a
+  different number on another mesh. Read the numbers from that mesh's key
+  when writing its parameter file.
 
 ### Bachmann's bundle
 
