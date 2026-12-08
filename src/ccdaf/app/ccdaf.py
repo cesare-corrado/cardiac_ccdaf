@@ -88,13 +88,19 @@ from ccdaf.gui.clipping_widget import (
     ClippingWidget, MODE_CONTOUR, MODE_SPHERE, MODE_PLANE,
 )
 from ccdaf.gui.eam_load_dialog import (
-    EAMLoadDialog, FORMAT_CARTO_STUDY, FORMAT_CARTO_MAPPINGS,
+    EAMLoadDialog, FORMAT_CARTO_STUDY, FORMAT_CARTO_MAPPINGS, FORMAT_OPENEP,
+)
+from ccdaf.gui.export_channel_dialog import ExportChannelDialog
+from ccdaf.io.openep_functions import (
+    egm_extra_channels, export_openep_mat, load_openep_case,
 )
 from ccdaf.gui.visualisation_widget import VisualisationWidget
 from ccdaf.gui.mapping_select_dialog import MappingSelectDialog
 from ccdaf.gui.save_mesh_dialog import SaveMeshDialog, FORMAT_PICKLE
 from ccdaf.gui.eam_export_dialog import EAMExportDialog
-from ccdaf.core.eam_export import EXPORT_BINARY, export_binary, export_vtk
+from ccdaf.core.eam_export import (
+    EXPORT_BINARY, EXPORT_OPENEP, electrodes_at, export_binary, export_vtk,
+)
 from ccdaf.io.carto_egm import (
     egm_positions, load_carto_egm, nearest_bipole, placement_anchors,
     placement_bipoles,
@@ -520,7 +526,7 @@ class CCDAF(QtWidgets.QMainWindow):
 
         # --- EAM menu (electroanatomical mapping) ----------------------
         eam_menu = menubar.addMenu("&EAM")
-        self.act_eam_load = QtWidgets.QAction("&Load EAM…", self)
+        self.act_eam_load = QtWidgets.QAction("&Import EAM…", self)
         self.act_eam_load.triggered.connect(self._action_load_eam)
         eam_menu.addAction(self.act_eam_load)
         self.act_eam_export = QtWidgets.QAction("&Export…", self)
@@ -2011,11 +2017,14 @@ class CCDAF(QtWidgets.QMainWindow):
             map_name = sel.selected_mapping()
         elif self._eam_format == FORMAT_CARTO_MAPPINGS:
             map_name = Path(path).stem
+        elif self._eam_format == FORMAT_OPENEP:
+            self._load_openep_case(path, load_egm=load_egm)
+            return
         else:
             QtWidgets.QMessageBox.information(
                 self, "EAM",
-                "Loading is supported for the Carto-Study and Carto-mappings "
-                "formats. Pick one of those to load a mapping.")
+                "Importing is supported for the Carto-Study, Carto-mappings "
+                "and OpenEP formats. Pick one of those to import a mapping.")
             return
 
         if not map_name:
@@ -2041,7 +2050,42 @@ class CCDAF(QtWidgets.QMainWindow):
                 f"Could not load mapping '{map_name}':\n{exc}")
             self.statusBar().showMessage("EAM load failed.")
             return
+        self._adopt_eam(eam)
+        if load_egm:
+            self._load_eam_electrograms(directory, map_name)
 
+    def _load_openep_case(self, path: str, load_egm: bool = False) -> None:
+        """Read an OpenEP ``.mat`` case and adopt it like a Carto mapping.
+
+        Its electrograms are in the same file, so *load_egm* only decides
+        whether they are kept; there is no channel choice to make."""
+        name = Path(path).stem
+        self.statusBar().showMessage(f"Importing OpenEP case '{name}'…")
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        QtWidgets.QApplication.processEvents()
+        try:
+            eam = load_openep_case(path, with_egm=load_egm)
+        except Exception as exc:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.critical(
+                self, "EAM load failed",
+                f"Could not import OpenEP case '{name}':\n{exc}")
+            self.statusBar().showMessage("EAM load failed.")
+            return
+        QtWidgets.QApplication.restoreOverrideCursor()
+        self._adopt_eam(eam)
+        if eam.egm is not None:
+            self._on_egm_available()
+            if eam.egm["warnings"]:
+                QtWidgets.QMessageBox.information(
+                    self, "Electrograms",
+                    "Electrograms loaded, with these notes:\n\n• "
+                    + "\n• ".join(eam.egm["warnings"]))
+
+    def _adopt_eam(self, eam: EAMData) -> None:
+        """Make *eam* the working mesh, show the EAM panel and render the
+        first field + electrodes. Shared by every EAM import format."""
+        map_name = eam.map_name
         mesh = eam.mesh
         self._eam_data = eam
         self._eam_electrode_points = eam.electrode_points
@@ -2093,8 +2137,6 @@ class CCDAF(QtWidgets.QMainWindow):
         self.statusBar().showMessage(
             f"Loaded EAM mapping '{map_name}': {mesh.n_points} points, "
             f"{len(self._eam_electrode_points)} electrodes.")
-        if load_egm:
-            self._load_eam_electrograms(directory, map_name)
 
     def _load_eam_electrograms(self, directory: str, map_name: str) -> None:
         """Scan the map's point files, let the user pick channels and the
@@ -5547,6 +5589,26 @@ class CCDAF(QtWidgets.QMainWindow):
                               egm=self._eam_data.egm,
                               point_sets=self._collect_point_sets(),
                               include_elem_tag=True)
+            elif dlg.selected_format() == EXPORT_OPENEP:
+                egm = self._eam_data.egm
+                extra = egm_extra_channels(egm)
+                chosen = []
+                if extra:
+                    n_pts = len(self._eam_electrode_points)
+                    pick = ExportChannelDialog(extra, n_pts,
+                                               int(egm["traces"].shape[2]),
+                                               parent=self)
+                    if pick.exec_() != QtWidgets.QDialog.Accepted:
+                        return
+                    chosen = pick.selected_channels()
+                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                try:
+                    export_openep_mat(path, self.loader.mesh,
+                                      electrodes=electrodes_at(self._eam_data.electrodes,
+                                                                self._eam_electrode_points),
+                                      egm=egm, extra_channels=chosen)
+                finally:
+                    QtWidgets.QApplication.restoreOverrideCursor()
             else:
                 export_vtk(path, self.loader.mesh, binary=dlg.selected_binary())
         except Exception as exc:

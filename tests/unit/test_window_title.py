@@ -35,7 +35,7 @@ def test_with_nothing_open_the_title_is_the_application_alone():
 
 
 @pytest.mark.parametrize("method", ["_adopt_mesh", "_load_segmentation",
-                                    "_load_eam_mapping", "_action_close"])
+                                    "_adopt_eam", "_action_close"])
 def test_every_change_of_file_updates_the_title(method):
     # Loading a mesh or bundle (both adopt it), a segmentation or an EAM
     # map, and closing are the places the open file changes; a title left behind by

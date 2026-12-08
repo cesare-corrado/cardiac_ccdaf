@@ -224,6 +224,32 @@ Time on a trace: `t (ms) = sample − reference_annotation[placement]`.
   electrodes ignores the key.
 - **VTK** (`EXPORT_VTK`) — the surface with every field, for ParaView.
   Electrodes are separate geometry and are **not** embedded in the VTK.
+- **OpenEP** (`EXPORT_OPENEP`) — an OpenEP case, see below.
+
+## OpenEP — `.mat`
+
+`ccdaf.io.openep_functions` reads and writes OpenEP cases: a MATLAB file
+(v7 or older) holding one `userdata` struct.
+
+**Import.** `surface.triRep` becomes the mesh (OpenEP's triangles are
+1-based). The point fields are `LAT` and `Bipolar` (from `act_bip`),
+`Unipolar`, `Impedance` and `Force` (from `uni_imp_frc`), plus `Thickness`
+when present; `cell_region` is kept as a cell field. The mapping points
+(`electric.egmX`, voltages, LAT = `mapAnnot − referenceAnnot`) fill the same
+electrode table as a Carto `_car.txt`. The electrograms become an `egm`
+dictionary (see [Electrograms](#electrograms)) with **one placement per
+point** and the trace columns `reference, bipolar, unipole 1, unipole 2`,
+then one column per `ecg` channel (named from `ecgNames`). The traces sit on
+Carto's 0.003 mV step in every case seen, so they are stored without loss.
+
+**Export.** The other way round, for a map from either source: each point
+takes, from the placement `point_link` ties it to, its bipole, its two
+unipoles (the electrode it sits on first, as OpenEP orders them), the
+reference, and the extra channels chosen at export, all in mV. A point
+with no electrogram gets NaN traces. `egmSurfX` and `barDirection` are the
+mesh vertex nearest each point and the surface normal there. The window of
+interest is the map's, written for every point. Carto's −10000 no-LAT
+value is written as found.
 
 ## CARP — `.pts` / `.elem` / `.lon`
 

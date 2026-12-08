@@ -12,6 +12,7 @@ drop-down content-filters the file area:
                        names from :func:`extract_lists_for_loader`.
 * ``Carto-mappings`` — show folders plus files matching the Carto *mapping*
                        names.
+* ``OpenEP``         — show folders plus ``.mat`` files (OpenEP cases).
 
 Matching rule: a file is shown when its name is one of the
 ``extract_lists_for_loader`` entries for the selected key. Those entries are
@@ -41,7 +42,8 @@ from ccdaf.io.carto_functions import extract_lists_for_loader
 FORMAT_NONE           = "None"
 FORMAT_CARTO_STUDY    = "Carto-Study"
 FORMAT_CARTO_MAPPINGS = "Carto-mappings"
-_FORMATS = (FORMAT_NONE, FORMAT_CARTO_STUDY, FORMAT_CARTO_MAPPINGS)
+FORMAT_OPENEP         = "OpenEP"
+_FORMATS = (FORMAT_NONE, FORMAT_CARTO_STUDY, FORMAT_CARTO_MAPPINGS, FORMAT_OPENEP)
 
 # Maps a Carto format to the extract_lists_for_loader() dict key it filters by.
 _FORMAT_KEY = {
@@ -90,6 +92,8 @@ class _CartoFilterProxy(QtCore.QSortFilterProxyModel):
         """Whether *filename* (in *dirpath*) passes the current filter."""
         if self._mode == FORMAT_NONE:
             return True
+        if self._mode == FORMAT_OPENEP:
+            return filename.lower().endswith(".mat")
         return filename in self._allowed_for(dirpath)
 
     # -- QSortFilterProxyModel ------------------------------------------
@@ -111,7 +115,7 @@ class EAMLoadDialog(QtWidgets.QFileDialog):
     def __init__(self, start_dir: str = "",
                  parent: Optional[QtWidgets.QWidget] = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Load EAM")
+        self.setWindowTitle("Import EAM")
         # Non-native so the proxy model and the injected combo take effect.
         self.setOption(QtWidgets.QFileDialog.DontUseNativeDialog, True)
         self.setFileMode(QtWidgets.QFileDialog.ExistingFile)
@@ -195,4 +199,5 @@ __all__ = [
     "FORMAT_NONE",
     "FORMAT_CARTO_STUDY",
     "FORMAT_CARTO_MAPPINGS",
+    "FORMAT_OPENEP",
 ]
