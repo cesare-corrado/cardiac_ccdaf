@@ -14,12 +14,15 @@ from typing import Optional
 
 from PyQt5 import QtWidgets
 
-from ccdaf.core.eam_export import EXPORT_BINARY, EXPORT_SUFFIX, EXPORT_VTK
+from ccdaf.core.eam_export import (
+    EXPORT_BINARY, EXPORT_OPENEP, EXPORT_SUFFIX, EXPORT_VTK,
+)
 
 
 _FORMAT_LABELS = (
     ("Binary (.pkl)", EXPORT_BINARY),
     ("VTK (.vtk)", EXPORT_VTK),
+    ("OpenEP (.mat)", EXPORT_OPENEP),
 )
 
 
@@ -60,7 +63,9 @@ class EAMExportDialog(QtWidgets.QDialog):
             "Binary: a pickled {'surface', 'electrodes'} dictionary, as the "
             "reference Carto pipeline dumps.\n"
             "VTK: the surface with every field, for ParaView (electrodes are "
-            "not included — they are separate geometry)."
+            "not included — they are separate geometry).\n"
+            "OpenEP: a MATLAB case with the surface, the mapping points and "
+            "their electrograms; you choose the extra channels next."
         )
         self.cmb_format.currentIndexChanged.connect(self._refresh_preview)
         grid.addWidget(self.cmb_format, 2, 1, 1, 2)

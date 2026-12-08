@@ -8,6 +8,8 @@ Write a loaded (and possibly repaired / smoothed) EAM mapping out again:
   dictionary, in the shape the reference Carto pipeline dumps, so its
   downstream steps can read ours.
 * ``EXPORT_VTK`` — the surface with every field, for ParaView and the like.
+* ``EXPORT_OPENEP`` — an OpenEP case (``.mat``), written by
+  :func:`ccdaf.io.openep_functions.export_openep_mat`.
 
 Both reflect the mesh as it currently stands, not as it was read: repairs,
 smoothing and the electrode displacement that follows it are all included.
@@ -49,11 +51,13 @@ from ccdaf.io.carto_egm import pack_egm
 
 EXPORT_BINARY = "binary"
 EXPORT_VTK = "vtk"
+EXPORT_OPENEP = "openep"
 
 # Suffix each format is written with.
 EXPORT_SUFFIX = {
     EXPORT_BINARY: ".pkl",
     EXPORT_VTK: ".vtk",
+    EXPORT_OPENEP: ".mat",
 }
 
 

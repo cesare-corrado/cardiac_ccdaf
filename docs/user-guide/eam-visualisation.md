@@ -2,10 +2,16 @@
 
 ## Loading an EAM mapping
 
-**EAM → Load** reads a Carto mapping (`<map_name>.mesh` + electrodes) and adopts
-its surface as the working mesh. The surface arrives with its point-data fields
-(bipolar/unipolar voltage, LAT, …) and a set of **electrode** positions drawn as
-spheres.
+**EAM → Import EAM** reads a mapping and adopts its surface as the working
+mesh. Pick the source with **EAM format** in the file dialog:
+
+- **Carto-Study** — a Carto study `.xml`; you then choose one of its mappings.
+- **Carto-mappings** — a Carto `<map_name>.mesh` (+ its electrodes).
+- **OpenEP** — an OpenEP case (`.mat`, MATLAB v7 or older; a v7.3 file must be
+  re-saved with `save(..., '-v7')`).
+
+The surface arrives with its point-data fields (bipolar/unipolar voltage,
+LAT, …) and a set of **electrode** positions drawn as spheres.
 
 CCDAF's guarantee: whenever the surface later moves — smoothing, clipping, a
 segmentation round trip — the electrodes are re-warped to keep their
@@ -32,6 +38,11 @@ Once the map is chosen, an **Electrograms** dialog shows:
   position.
 
 **Load** reads them; **Cancel** keeps the map without electrograms.
+
+An **OpenEP** case holds its electrograms in the same file, so there is no
+dialog: **Load electrograms** keeps them (reference, bipolar, its two
+unipoles, and every extra channel the case was built with) or drops them.
+Each OpenEP point is stored as one placement.
 
 What is stored, per catheter placement (one placement = one ECG file, the
 catheter at one location):
@@ -63,6 +74,17 @@ electrodes, by the same rule. See [File formats](../file-formats.md#electrograms
   Carto pipeline consumes (plus the electrograms under `egm`, when loaded); or
 - **VTK** — the surface with every field, for ParaView (electrodes are separate
   geometry and are not embedded).
+
+- **OpenEP (.mat)** — an OpenEP case: the surface with its fields
+  (LAT, Bipolar, Unipolar, Impedance, Force; the region tags as
+  `cell_region`), the mapping points and, when loaded, their electrograms.
+  This works for a map imported from Carto too: each point gets the bipole,
+  unipoles and reference of the placement it was recorded at.
+
+  When the map has extra channels (surface ECG, CS, …), a dialog lists them
+  all, ticked. Untick the ones you do not need: OpenEP stores each one as a
+  full trace for every point, so each adds about as much to the file as the
+  bipolar electrograms. The dialog shows the estimate.
 
 The dialog also offers an **ASCII** VTK option (text rather than binary; VTK
 only — a pickle has no text form). See [File formats](../file-formats.md).
