@@ -1,7 +1,7 @@
 """CCDAF — Cardiac Clinical Data Analysis Framework."""
 import os
 
-__version__ = "2.4.0b1"
+__version__ = "2.5.0b1"
 
 
 def _disable_vtk_accelerated_filters() -> None:
