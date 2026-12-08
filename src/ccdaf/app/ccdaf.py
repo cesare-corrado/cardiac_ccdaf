@@ -1816,18 +1816,12 @@ class CCDAF(QtWidgets.QMainWindow):
         self._close_bundle_dialog()
         self._endo_session = None
 
-        # EAM state.
+        # EAM state, the electrogram panel included.
+        self._reset_eam_state()
         self._eam_directory = None
         self._eam_format = None
         self._eam_selected_file = None
-        self._eam_data = None
-        self._eam_electrode_points = None
-        self._eam_electrode_actor = None
-        self._eam_bar_title = None
-        self._eam_bar_geom = None
         self._eam_warp_note = None
-        self.vis_widget.set_electrodes_available(False)
-        self.act_eam_export.setEnabled(False)
 
         # Mesh state and the tools bound to it.
         self._teardown_mesh_tools(rebuild_clipper=False)
@@ -2084,7 +2078,11 @@ class CCDAF(QtWidgets.QMainWindow):
 
     def _adopt_eam(self, eam: EAMData) -> None:
         """Make *eam* the working mesh, show the EAM panel and render the
-        first field + electrodes. Shared by every EAM import format."""
+        first field + electrodes. Shared by every EAM import format.
+
+        The previous map's state goes first: a map without electrograms
+        must not leave the last map's traces in the electrogram panel."""
+        self._reset_eam_state()
         map_name = eam.map_name
         mesh = eam.mesh
         self._eam_data = eam
